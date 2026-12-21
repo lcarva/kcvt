@@ -151,10 +151,11 @@ tests/
   test_versions.py    the Rust test vectors, ported
   test_records.py     parser tests over synthetic trees
   test_metrics.py     metric + era-filter + strak-semantics tests
+  test_svgchart.py    table escaping contract (Raw badge cells)
 ```
 
 Run the tests: `python3 tests/test_versions.py && python3 tests/test_records.py
-&& python3 tests/test_metrics.py`.
+&& python3 tests/test_metrics.py && python3 tests/test_svgchart.py`.
 
 ## Validation performed
 

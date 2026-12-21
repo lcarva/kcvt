@@ -286,18 +286,29 @@ class Chart:
         )
 
 
+class Raw(str):
+    """Pre-rendered HTML for a table cell: emitted verbatim, never escaped.
+
+    ``table()`` escapes all cell content by default; wrap a cell in ``Raw``
+    to opt out when the caller has already composed safe markup (dynamic
+    parts escaped by hand, tags authored by the renderer).
+    """
+
+
 def table(
     headers: list[str],
     rows: list[list],
     cls: str = "",
 ) -> str:
-    """Simple HTML table with optional row highlighting hints."""
+    """Simple HTML table; cells are HTML-escaped unless wrapped in ``Raw``."""
     head = "".join(f"<th>{html.escape(str(h))}</th>" for h in headers)
     body = []
     for r in rows:
         tds = []
         for cell in r:
-            if isinstance(cell, tuple):  # (text, class)
+            if isinstance(cell, Raw):  # trusted pre-rendered HTML
+                tds.append(f"<td>{cell}</td>")
+            elif isinstance(cell, tuple):  # (text, class)
                 tds.append(f'<td class="{cell[1]}">{html.escape(str(cell[0]))}</td>')
             else:
                 tds.append(f"<td>{html.escape(str(cell))}</td>")

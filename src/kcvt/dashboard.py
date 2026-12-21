@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta
 
 from . import db, metrics, trends
 from .releases import active_series
-from .svgchart import Chart, PALETTE, table
+from .svgchart import Chart, PALETTE, Raw, table
 
 TAB_JS = """
 <script>
@@ -165,13 +165,13 @@ def _render(conn, data_dir: str, out_path: str, cna_from_year: int, open_after: 
         f = forecasts[s]
         nr = next_rel[s]
         if t:
-            badge = (
+            badge = Raw(
                 f'<span class="badge heat">{html.escape(t["direction"])} +{t["change_pct"]}%</span>'
                 if t["direction"] == "heating up"
                 else f'<span class="badge cool">{html.escape(t["direction"])} {t["change_pct"]}%</span>'
             )
         else:
-            badge = '<span class="badge flat">steady</span>'
+            badge = Raw('<span class="badge flat">steady</span>')
         cum = "n/a"
         if f:
             mid = f["fan"].get("0.5") or []
