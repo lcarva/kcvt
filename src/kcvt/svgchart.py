@@ -2,8 +2,9 @@
 
 Hand-rolled primitives good enough for the dashboard's line/band/bar/histogram
 charts: consistent framing, nice-ish ticks, legends, hover titles on points,
-and dashed styling for provisional data.  No interactivity beyond native SVG
-``<title>`` hovers - the dashboard tabs are plain CSS.
+printed labels on notable points, and dashed styling for provisional data.
+No interactivity beyond native SVG ``<title>`` hovers - the dashboard's
+severity filter toggles pre-rendered variants with a few lines of JS.
 
 Charts can also use a calendar x axis: pass ``x_is_date=True`` and feed x
 values as ``date.toordinal()`` day numbers.  Ticks then land on month
@@ -261,12 +262,45 @@ class Chart:
         return self
 
     def vspan(self, x: float, color: str = "#f3f4f6", to: Optional[float] = None):
-        """Shade everything right of x (provisional zone)."""
+        """Shade everything right of x (provisional zone), inside the frame."""
         xpix = self._sx(x)
+        x0 = max(xpix, self.m_left)
+        width = self.w - self.m_right - x0
+        if width <= 0:
+            return self
         self.parts.append(
-            f'<rect x="{xpix:.1f}" y="{self.m_top}" '
-            f'width="{self.w - self.m_right - xpix:.1f}" '
+            f'<rect x="{x0:.1f}" y="{self.m_top}" '
+            f'width="{width:.1f}" '
             f'height="{self.h - self.m_top - self.m_bottom:.1f}" fill="{color}"/>'
+        )
+        return self
+
+    def label_point(
+        self, x: float, y: float, text: str, color: str = "#111827", above: bool = True
+    ):
+        """A ringed point with a printed label - the release annotations.
+
+        ``line()`` hovers every point; this marks the few the eye should
+        catch without hovering (the biggest jumps, the latest release).  The
+        text anchor clamps at the plot edges so edge labels stay inside the
+        frame, and the baseline is kept clear of the margins.
+        """
+        xp, yp = self._sx(x), self._sy(y)
+        ty = yp + (-9 if above else 15)
+        ty = min(max(ty, self.m_top + 8), self.h - self.m_bottom - 2)
+        half = 3.0 * len(text)
+        if xp + half > self.w - self.m_right - 4:
+            anchor = "end"
+        elif xp - half < self.m_left + 4:
+            anchor = "start"
+        else:
+            anchor = "middle"
+        self.parts.append(
+            f'<circle cx="{xp:.1f}" cy="{yp:.1f}" r="4.2" fill="none" '
+            f'stroke="{color}" stroke-width="1.6"/>'
+            f'<text x="{xp:.1f}" y="{ty:.1f}" text-anchor="{anchor}" '
+            f'font-size="10" font-weight="600" fill="{color}">'
+            f"{html.escape(text)}</text>"
         )
         return self
 

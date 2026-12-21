@@ -14,6 +14,10 @@ Design notes (from the plan):
   branch at the same age.  Every point also records its release (date,
   version, per-release count), so the dashboard can re-anchor the same curve
   to the calendar and show which real-world release caused each jump.
+* **Severity curves.**  The dashboard's per-series charts split the same fix
+  events by CVSS severity bucket (NULL -> UNSCORED); each bucket's cumulative
+  curve is a re-aggregation of the identical attribution, so filtering to
+  "critical only" changes no semantics, only the tally.
 * **Forecast bands.**  An active series' future cumulative path is projected
   by rescaling completed (EOL) series' curves at the same age - an empirical
   conditional quantile forecast, no curve-fitting religion.
@@ -238,6 +242,88 @@ def _active_series_map(conn: sqlite3.Connection) -> dict[str, dict]:
     from .releases import active_series
 
     return active_series(conn)
+
+
+# --------------------------------------------------------- severity curves
+
+
+@dataclass
+class SeverityCurve:
+    """Per-series release events carrying per-severity fix counts.
+
+    One event per release that fixed at least one CNA-era CVE, plus the
+    series' latest release as a flat terminator (matching the lifecycle
+    curves).  ``events`` entries are ``(released_on, version, {severity: n})``
+    in release order, holding only non-zero buckets; the dashboard folds
+    them into per-severity cumulative series and per-point hover titles.
+    """
+
+    series: str
+    latest_release: Optional[str] = None
+    events: list[tuple[date, str, dict[str, int]]] = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        return sum(sum(deltas.values()) for _d, _v, deltas in self.events)
+
+
+def severity_curves(
+    conn: sqlite3.Connection, cna_from_year: int = 2024
+) -> dict[str, SeverityCurve]:
+    """Release-ordered fix events with per-severity deltas, active series only.
+
+    The dashboard draws one cumulative trend per series and severity bucket,
+    all derived from these events: a CVE counts in the bucket of its
+    ``cvss_severity`` (NULL -> UNSCORED), attributed to the release that
+    carries its fix - the same attribution ``lifecycle_curves`` uses.  The
+    series' latest release always terminates the event list, even when it
+    carried no era fixes (an empty-delta event) so the curve reaches the
+    present.
+    """
+    from .versions import KernelVersion
+
+    active = _active_series_map(conn)
+    curves: dict[str, SeverityCurve] = {}
+    for series, info in active.items():
+        rows = conn.execute(
+            """SELECT rel.version, rel.released_at,
+                      COALESCE(c.cvss_severity, 'UNSCORED') AS sev,
+                      COUNT(DISTINCT CASE WHEN c.cve_id IS NOT NULL THEN c.cve_id END) AS n
+               FROM releases rel
+               LEFT JOIN cve_fixes f ON f.fixed_version = rel.version
+               LEFT JOIN cves c ON c.cve_id = f.cve_id AND c.state='published'
+                    AND c.id_year >= ?
+               WHERE rel.series = ? AND rel.released_at IS NOT NULL
+               GROUP BY rel.version, rel.released_at, sev
+               ORDER BY rel.released_at""",
+            (cna_from_year, series),
+        ).fetchall()
+        dates: dict[str, date] = {}
+        deltas: dict[str, dict[str, int]] = {}
+        for r in rows:
+            d = _to_date(r["released_at"])
+            if d is None:
+                continue
+            dates.setdefault(r["version"], d)
+            if r["n"]:
+                bucket = deltas.setdefault(r["version"], {})
+                bucket[r["sev"]] = bucket.get(r["sev"], 0) + r["n"]
+        events = [
+            (dates[v], v, deltas[v]) for v in dates if v in deltas
+        ]
+        events.sort(
+            key=lambda e: (e[0].toordinal(), KernelVersion.parse(e[1]).components)
+        )
+        latest, latest_date = info["latest"], _to_date(info["latest_date"])
+        if events and events[-1][1] == latest:
+            pass  # the latest release itself carried fixes
+        elif latest_date is not None:
+            events.append((latest_date, latest, {}))  # flat terminator
+        if events:
+            curves[series] = SeverityCurve(
+                series=series, latest_release=latest, events=events
+            )
+    return curves
 
 
 # ------------------------------------------------------------------ forecasts

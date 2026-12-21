@@ -45,9 +45,9 @@ logic mirrors `strak`'s fast paths — verified against the Rust test vectors in
 **Publication is bursty; fix dates are stable.** The CNA publishes in bulk
 batches (a single week in November 2026 saw ~1,950 announcements). Every trend
 therefore keys on the *release date of the point release that carries each
-fix*, not on announcement dates. The dashboard's Publication tab shows the
-bursty reality anyway, plus the measured fix→publication lag distribution
-(currently median 11 days, p95 ≈ 50).
+fix*, not on announcement dates. The dashboard shades the recent publish-lag
+window where counts are still growing; the lag model behind it is what
+`kcvt status` reports (currently median 14 days, p95 52).
 
 **The provisional window.** Because of that lag, the most recent ~7 weeks of
 fix data are incomplete. Weeks inside the window are shaded and excluded from
@@ -77,13 +77,17 @@ then per-update, capturing published/updated/rejected transitions with dates.
   (cooling can mean improving quality, a quiet backport pipeline, or an
   approaching EOL; the current data shows 6.1 heating +218 % from its
   end-of-life backport push and 6.18 cooling −50 %).
-* **Lifecycle curves** (dashboard): cumulative CVEs fixed vs
-  weeks-since-series-start, so every series is compared at the same age. The
-  historical band is the 10–90 th percentile of completed series. The same
-  curves are also drawn on the **shared calendar** (from the start of the CNA
-  era), so spikes and EOLs can be pinned to real dates: every point hovers
-  its date, the release that caused it and its jump size, and the largest
-  single-release jumps get their own table.
+* **Lifecycle curves** (`kcvt trends` / `kcvt forecast`): cumulative CVEs
+  fixed vs weeks-since-series-start, so every series is compared at the same
+  age; completed series form the cohort that cumulative fans are rescaled
+  from.
+* **Per-series dashboard charts**: cumulative CVEs fixed over calendar time,
+  one panel per active series. Every point is a point release and hovers its
+  date, version and jump; the biggest single-release jumps plus the latest
+  release are printed right on the chart. A severity filter (All / Critical /
+  High / Medium / Low / Unscored — CVSS base severity, missing scores
+  bucketed as UNSCORED) swaps every panel to that bucket's pre-rendered
+  variant of the same curve.
 * **Forecasts**:
   * *Next point release*: distribution of per-release fix counts over the
     series' recent trusted releases.
@@ -155,9 +159,9 @@ tests/
   test_versions.py    the Rust test vectors, ported
   test_records.py     parser tests over synthetic trees
   test_metrics.py     metric + era-filter + strak-semantics tests
-  test_svgchart.py    table escaping + chart axis/hover behavior
+  test_svgchart.py    table escaping + chart axis/hover/label behavior
   test_trends.py      lifecycle curve points <-> releases lockstep
-  test_dashboard.py   lifecycle chart builders over synthetic curves
+  test_dashboard.py   per-series severity chart builders over synthetic curves
 ```
 
 Run the tests: `python3 tests/test_versions.py && python3 tests/test_records.py

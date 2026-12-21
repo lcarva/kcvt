@@ -189,6 +189,63 @@ def test_date_ticks_step_up_as_the_span_grows():
     ]
 
 
+# ---------------------------------------------------- printed point labels
+
+
+def test_label_point_prints_escaped_label_and_ring():
+    chart = Chart()
+    chart.set_domains([0, 10], [0, 10], y_zero=True)
+    chart.label_point(5, 6, "<b>6.6.20</b>", "#dc2626")
+    svg = chart.render()
+    assert "<b>6.6.20</b>" not in svg
+    assert "&lt;b&gt;6.6.20&lt;/b&gt;" in svg
+    # the emphasized ring around the point, bold small label text
+    assert 'r="4.2" fill="none"' in svg
+    assert 'font-weight="600"' in svg
+
+
+def test_label_point_clamps_anchor_at_the_edges():
+    chart = Chart()
+    chart.set_domains([0, 10], [0, 10], y_zero=True)
+    chart.label_point(10, 5, "6.6.163", "#2563eb")  # at the right edge
+    chart.label_point(0, 5, "6.6.1", "#2563eb")     # at the left edge
+    chart.label_point(5, 5, "6.6.50", "#2563eb")    # mid-plot
+    svg = chart.render()
+    anchors = {
+        m.group(2): m.group(1)
+        for m in re.finditer(
+            r'<text [^>]*?text-anchor="(\w+)"[^>]*>([^<]+)</text>', svg
+        )
+    }
+    assert anchors["6.6.163"] == "end"
+    assert anchors["6.6.1"] == "start"
+    assert anchors["6.6.50"] == "middle"
+
+
+def test_label_point_places_text_above_or_below_the_point():
+    chart = Chart()
+    chart.set_domains([0, 10], [0, 10], y_zero=True)
+    chart.label_point(5, 5, "above", "#2563eb", above=True)
+    chart.label_point(5, 5, "below", "#2563eb", above=False)
+    svg = chart.render()
+    y_above, y_below = _text_y(svg, "above"), _text_y(svg, "below")
+    assert y_above is not None and y_below is not None
+    assert y_above < y_below
+
+
+def test_vspan_stays_inside_the_frame():
+    # a provisional window starting left of the domain must not spill over
+    # the y-axis labels
+    lo, hi = _CNA_SPAN
+    chart = Chart(x_is_date=True)
+    chart.set_domains([lo, hi], [0, 100], y_zero=True)
+    chart.vspan(lo - 400, "#fef9c3")
+    rect = re.search(r'<rect x="([\d.]+)" y="(\d+)" width="([\d.]+)"', chart.render())
+    assert rect is not None
+    assert float(rect.group(1)) >= chart.m_left
+    assert float(rect.group(1)) + float(rect.group(3)) <= chart.w - chart.m_right
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
