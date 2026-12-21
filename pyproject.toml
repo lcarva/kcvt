@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kcvt"
+version = "0.1.0"
+description = "Linux kernel CVE tracker: per-release CVE counts, live updates, and trend analysis from the kernel.org CNA vulns.git repository"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "kcvt contributors" }]
+dependencies = []  # intentionally zero-dependency: stdlib only
+
+[project.scripts]
+kcvt = "kcvt.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""kcvt launcher - works without installing the package.
+
+Usage:  ./kcvt <command> [args]   (see ./kcvt --help)
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
+
+from kcvt.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())
