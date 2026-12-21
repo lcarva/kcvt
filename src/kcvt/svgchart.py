@@ -270,12 +270,18 @@ class Chart:
             )
             lx += 18 + 7.2 * len(label) + 14
 
-        title_svg = (
-            f'<text x="{self.m_left}" y="{self.m_top - 10}" font-size="13" '
-            f'font-weight="600" fill="#111827">{html.escape(title)}</text>'
-            if title
-            else ""
-        )
+        title_svg = ""
+        if title:
+            # The legend row shares the y = m_top - 10 baseline; when both are
+            # drawn, the title would paint over the first legend labels. Put
+            # the title on its own line above the legend instead.
+            ty = self.m_top - 10
+            if self.legend:
+                ty = max(14, ly - 18)
+            title_svg = (
+                f'<text x="{self.m_left}" y="{ty}" font-size="13" '
+                f'font-weight="600" fill="#111827">{html.escape(title)}</text>'
+            )
 
         # re-insert gridlines beneath parts
         body = "\n".join(grid + self.parts + legend_svg + [title_svg])
