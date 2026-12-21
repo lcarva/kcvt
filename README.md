@@ -81,16 +81,19 @@ then per-update, capturing published/updated/rejected transitions with dates.
   fixed vs weeks-since-series-start, so every series is compared at the same
   age; completed series form the cohort that cumulative fans are rescaled
   from.
-* **Combined dashboard chart**: cumulative CVEs fixed over calendar time,
+* **Combined dashboard charts**: cumulative CVEs fixed over calendar time,
   every active series overlaid on one shared calendar axis (one color per
   series), so a calendar event that lands across the fleet — a coordinated
   fix batch shipping in several series' releases on the same day — shows up
-  as simultaneous steps in the curves. Every point is a point release and
-  hovers its date, version and jump; the biggest single-release jumps across
-  all series are printed right on the chart, one label per event. A severity
-  filter (All / Critical / High / Medium / Low / Unscored — CVSS base
-  severity, missing scores bucketed as UNSCORED) swaps the chart to that
-  bucket's pre-rendered variant of the same overlay.
+  as simultaneous steps in the curves. Below it, a second chart replots the
+  same releases as their own additional fix counts, so one release carrying
+  an outsized fix batch stands apart from the long climb. Every point is a
+  point release and hovers its date, version and jump; the biggest
+  single-release jumps across all series are printed right on both charts,
+  one label per event. A severity filter (All / Critical / High / Medium /
+  Low / Unscored — CVSS base severity, missing scores bucketed as UNSCORED)
+  swaps both charts to that bucket's pre-rendered variants of the same
+  overlay.
 * **Forecasts**:
   * *Next point release*: distribution of per-release fix counts over the
     series' recent trusted releases.
