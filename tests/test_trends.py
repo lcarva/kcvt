@@ -6,7 +6,7 @@ its release date.  The dashboard re-anchors those points to a shared calendar
 axis and builds hover text from the parallel list, so any drift would
 mislabel dates or attribute a jump to the wrong release.
 
-``severity_curves`` feeds the dashboard's per-series charts: per-release
+``severity_curves`` feeds the dashboard's combined chart: per-release
 events carrying per-CVSS-severity deltas, active series only, always
 terminated at the latest release.  Buckets, era/state gates and the
 attribution itself are pinned here so every severity variant of a chart

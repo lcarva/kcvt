@@ -14,7 +14,7 @@ Design notes (from the plan):
   branch at the same age.  Every point also records its release (date,
   version, per-release count), so the dashboard can re-anchor the same curve
   to the calendar and show which real-world release caused each jump.
-* **Severity curves.**  The dashboard's per-series charts split the same fix
+* **Severity curves.**  The dashboard's combined chart splits the same fix
   events by CVSS severity bucket (NULL -> UNSCORED); each bucket's cumulative
   curve is a re-aggregation of the identical attribution, so filtering to
   "critical only" changes no semantics, only the tally.

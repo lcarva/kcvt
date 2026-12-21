@@ -1,15 +1,18 @@
 """The dashboard: a single self-contained HTML file with inline SVG charts.
 
-One panel per active kernel series: the cumulative count of CVEs fixed by
-that series' point releases over calendar time.  Every point on a curve is
-one release and hovers its date, version and jump; the notable releases
-(the biggest single-release jumps, plus the latest) are printed right on the
-chart.
+One combined chart overlays every active kernel series: each series'
+cumulative count of CVEs fixed by its point releases over shared calendar
+time, one color per the legend.  Because every curve rides the same
+calendar axis, a calendar event that lands across the fleet - a coordinated
+fix batch shipping in several series' releases on the same day - shows up
+as simultaneous steps in the curves.  Every point on a curve is one release
+and hovers its date, version and jump; the biggest single-release jumps
+across all series are printed right on the chart.
 
-A severity filter - All / Critical / High / Medium / Low / UNSCORED - switches
-every panel to a pre-rendered per-bucket variant of the same curve.  The
-variants are server-rendered SVGs toggled by a few lines of vanilla JS, so
-the file stays dependency-free and works offline.
+A severity filter - All / Critical / High / Medium / Low / UNSCORED -
+swaps the chart to a pre-rendered per-bucket variant of the same overlay.
+The variants are server-rendered SVGs toggled by a few lines of vanilla
+JS, so the file stays dependency-free and works offline.
 
 Everything is recomputed from the database at render time, keyed on release
 dates and history-derived publication dates, so a stale dashboard never
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import html
 import os
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from . import db, metrics, trends
@@ -59,9 +63,8 @@ header h1 { font-size: 22px; margin: 8px 0 2px; }
 .sevview { display:none; }
 .sevview.show { display:block; }
 .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:12px 0; }
-.panel h2 { font-size:15px; margin:2px 0 10px; }
 .note { font-size:12px; color:var(--muted); margin-top:8px; line-height:1.5; }
-footer { color:var(--muted); font-size:12px; margin-top:26px; line-height:1.6; }
+footer { color: var(--muted); font-size:12px; margin-top:26px; line-height:1.6; }
 """
 
 
@@ -92,13 +95,11 @@ def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
     trusted_before = as_of - timedelta(days=prov_days)
     era_start = date(cna_from_year, 1, 1)
 
-    active = active_series(conn)
-    # Version-aware ordering, highest series first: 6.18 above 6.12 above
-    # 6.6 (a plain string sort would put "6.6" above "6.18").
-    active_names = sorted(active.keys(), key=KernelVersion.parse, reverse=True)
-    curves = trends.severity_curves(conn, cna_from_year)
+    series, skipped = _series_entries(
+        active_series(conn), trends.severity_curves(conn, cna_from_year), era_start
+    )
+    notable = _notable_events(series)
     head = metrics.headline(conn, cna_from_year)
-    color_of = {s: PALETTE[i % len(PALETTE)] for i, s in enumerate(active_names)}
 
     freshness = (
         f'<span class="badge {"ok" if age_days <= 3 else "stale"}">'
@@ -112,22 +113,20 @@ def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
         else ""
     )
 
-    panels = "".join(
-        _series_panel(
-            s, curves.get(s), active[s], color_of[s], trusted_before, as_of, era_start
-        )
-        for s in active_names
-    )
+    panels = _combined_panel(series, notable, skipped, trusted_before, as_of)
 
     unscored = next(
         (r["n"] for r in head["by_severity"] if r["severity"] == "UNSCORED"), 0
     )
     note = (
-        "Each point is a point release; hover any for its date, version and "
-        "jump. Printed labels mark the biggest single-release jumps and the "
-        f"latest release. Yellow shading = the last {prov_days}d publish-lag "
-        "window, where counts are still growing. Severity buckets are CVSS "
-        "base severity; UNSCORED = published without a CVSS score "
+        "Each curve is one active series, colored per the legend; each point "
+        "is a point release - hover any for its date, version and jump.  "
+        "Several curves stepping on the same date mark one calendar event "
+        "hitting every affected series at once.  Printed labels mark the "
+        "biggest single-release jumps across all series.  Yellow shading = "
+        f"the last {prov_days}d publish-lag window, where counts are still "
+        "growing.  Severity buckets are CVSS base severity; UNSCORED = "
+        "published without a CVSS score "
         f"({unscored:,} of {head['published_total']:,} CNA-era CVEs; "
         f"{head['scored_total']:,} scored)."
     )
@@ -178,64 +177,147 @@ def _severity_buttons() -> str:
     )
 
 
-# -------------------------------------------------------------- series panel
+# -------------------------------------------------------------- series fold
 
 
-def _series_panel(
-    series, curve, info, color, trusted_before: date, as_of: date, era_start: date
-) -> str:
-    """One series' panel: all six severity variants, All shown by default."""
-    if curve is None or curve.total == 0:
-        return (
-            f'<div class="panel"><h2>{html.escape(series)}</h2>'
-            "<p class=\"note\">No CNA-era CVE fixes recorded for this series "
-            f"yet (latest release {html.escape(info['latest'])}).</p></div>"
+@dataclass
+class _SeriesCurves:
+    """One active series pre-folded for the combined chart.
+
+    ``visible`` is the series' era-visible release events (pre-era backfill
+    stays off the axis while its deltas still count); ``variants`` maps each
+    severity bucket to the ``(points, titles)`` pair from
+    ``_variant_points``, so every severity variant of the chart hovers the
+    same releases with per-bucket numbers.
+    """
+
+    name: str
+    color: str
+    visible: list
+    variants: dict
+
+
+def _series_entries(active, curves, era_start: date):
+    """Fold the active series into chart entries, highest series first.
+
+    Series without CNA-era fixes - or with none left once pre-era backfill
+    is kept off the axis - stay off the chart and come back as note
+    fragments, so the panel can say why below the chart instead of drawing
+    empty axes.  Colors run the palette in version-aware order (6.18 above
+    6.12 above 6.6; a plain string sort would put "6.6" above "6.18").
+    """
+    entries, skipped = [], []
+    for i, name in enumerate(sorted(active, key=KernelVersion.parse, reverse=True)):
+        curve = curves.get(name)
+        if curve is None or curve.total == 0:
+            skipped.append(
+                f"{html.escape(name)} — no CNA-era CVE fixes recorded yet "
+                f"(latest release {html.escape(active[name]['latest'])})"
+            )
+            continue
+        # pre-era backfill noise stays off the axis (its deltas still count)
+        visible = [e for e in curve.events if e[0] >= era_start]
+        if not visible:
+            skipped.append(
+                f"{html.escape(name)} — all of its CNA-era fixes predate "
+                f"{era_start.isoformat()}"
+            )
+            continue
+        entries.append(
+            _SeriesCurves(
+                name=name,
+                color=PALETTE[i % len(PALETTE)],
+                visible=visible,
+                variants={
+                    sev: _variant_points(curve, sev, visible, era_start)
+                    for sev in SEVERITIES
+                },
+            )
         )
-    # pre-era backfill noise stays off the axis (its deltas still count)
-    visible = [e for e in curve.events if e[0] >= era_start]
-    if not visible:
+    return entries, skipped
+
+
+# ------------------------------------------------------------ combined chart
+
+
+def _combined_panel(series, notable, skipped, trusted_before: date, as_of: date) -> str:
+    """The dashboard's one chart panel: all severity variants of the overlay."""
+    if not series:
         return (
-            f'<div class="panel"><h2>{html.escape(series)}</h2>'
-            "<p class=\"note\">All of this series' CNA-era fixes predate "
-            f"{era_start.isoformat()}.</p></div>"
+            '<div class="panel"><p class="note">No CNA-era CVE fixes recorded '
+            "for any active series yet.</p></div>"
         )
-    xs = [d.toordinal() for d, _v, _deltas in visible]
-    totals = [sum(deltas.values()) for _d, _v, deltas in visible]
-    notable = _notable_indices(xs, totals)
     views = "".join(
         f'<div class="sevview sev-{sev}{" show" if sev == "ALL" else ""}">'
-        + _series_chart(
-            series, curve, sev, visible, notable, color,
-            trusted_before, as_of, era_start,
-        )
+        + _combined_chart(sev, series, notable, trusted_before, as_of)
         + "</div>"
         for sev in SEVERITIES
     )
-    return (
-        f'<div class="panel"><h2>{html.escape(series)} · latest '
-        f"{html.escape(info['latest'])}</h2>{views}</div>"
+    skipped_note = (
+        f'<p class="note">Not shown: {"; ".join(skipped)}.</p>' if skipped else ""
+    )
+    return f'<div class="panel">{views}{skipped_note}</div>'
+
+
+def _combined_chart(sev, series, notable, trusted_before: date, as_of: date) -> str:
+    """One severity variant of the all-series overlay, as SVG."""
+    all_points = [p for s in series for p in s.variants[sev][0]]
+    chart = Chart(x_is_date=True, y_label="CVEs fixed (cumulative)")
+    x_lo = min(p[0] for p in all_points)
+    x_hi = max(as_of.toordinal(), max(p[0] for p in all_points))
+    if x_hi <= x_lo:
+        x_hi = x_lo + 1
+    chart.set_domains([x_lo, x_hi], [0, max(p[1] for p in all_points)], y_zero=True)
+    # releases inside the publish-lag window are still gaining CVEs
+    chart.vspan(trusted_before.toordinal(), "#fef9c3")
+    for s in series:
+        points, titles = s.variants[sev]
+        chart.line(points, s.color, label=s.name, width=2.2, title_texts=titles)
+    for k, (si, ei) in enumerate(notable):
+        s = series[si]
+        x, y = s.variants[sev][0][ei]
+        chart.label_point(x, y, s.visible[ei][1], s.color, above=(k % 2 == 0))
+    return chart.render(
+        f"All active series — CVEs fixed (cumulative) · {_sev_label(sev)}"
     )
 
 
-def _series_chart(
-    series, curve, sev, visible, notable, color,
-    trusted_before: date, as_of: date, era_start: date,
-) -> str:
-    """One severity variant of one series' cumulative curve, as SVG."""
-    points, titles = _variant_points(curve, sev, visible, era_start)
-    chart = Chart(x_is_date=True, y_label="CVEs fixed (cumulative)")
-    x_lo = points[0][0]
-    x_hi = max(as_of.toordinal(), points[-1][0])
-    if x_hi <= x_lo:
-        x_hi = x_lo + 1
-    chart.set_domains([x_lo, x_hi], [0, max(y for _x, y in points)], y_zero=True)
-    # releases inside the publish-lag window are still gaining CVEs
-    chart.vspan(trusted_before.toordinal(), "#fef9c3")
-    chart.line(points, color, width=2.2, title_texts=titles)
-    for k, i in enumerate(notable):
-        x, y = points[i]
-        chart.label_point(x, y, visible[i][1], color, above=(k % 2 == 0))
-    return chart.render(f"{series} — CVEs fixed (cumulative) · {_sev_label(sev)}")
+def _notable_events(series, limit: int = 6, min_gap_frac: float = 0.06) -> list:
+    """Which release events across all series get printed labels.
+
+    With every series sharing one calendar axis, one label should mark one
+    calendar event: the ``limit`` biggest single-release jumps anywhere in
+    the fleet, kept at least ``min_gap_frac`` of the x span apart, so
+    coordinated releases hitting several series on the same day share one
+    label (the biggest of their jumps) instead of piling one label per
+    series onto the same spot.  Jumps are ranked on the all-severity curve
+    and the chosen events are labeled in every severity variant - a label
+    may sit on a flat step in a filtered view, where its hover still
+    explains it.  Returns ``(series index, event index)`` pairs in calendar
+    order.
+    """
+    entries = []
+    xs = []
+    for si, s in enumerate(series):
+        points = s.variants["ALL"][0]
+        xs.extend(x for x, _y in points)
+        for ei, (_day, _version, deltas) in enumerate(s.visible):
+            delta = sum(deltas.values())
+            if delta:
+                entries.append((points[ei][0], delta, si, ei))
+    if not entries:
+        return []
+    min_gap = ((max(xs) - min(xs)) or 1) * min_gap_frac
+    chosen = []
+    for x, delta, si, ei in sorted(entries, key=lambda e: -e[1]):
+        if len(chosen) >= limit:
+            break
+        if all(abs(x - c[0]) >= min_gap for c in chosen):
+            chosen.append((x, delta, si, ei))
+    return [(si, ei) for _x, _delta, si, ei in sorted(chosen)]
+
+
+# ------------------------------------------------------------------- points
 
 
 def _variant_points(curve, sev: str, visible, era_start: date):
@@ -267,28 +349,3 @@ def _sev_delta(sev: str, deltas: dict) -> int:
 def _point_title(d, version: str, delta: int, cum: int) -> str:
     """Hover text for one curve point: calendar date, release, jump, total."""
     return f"{d.isoformat()} · {version} · +{delta:,} → {cum:,} cumulative"
-
-
-def _notable_indices(xs, totals, limit: int = 3) -> list[int]:
-    """Which visible events get printed labels.
-
-    The ``limit`` biggest single-release jumps that are spread at least 6 %
-    of the x span apart (so labels never pile up), plus always the latest
-    release.  Indices are into the visible event list, shared by every
-    severity variant - a labeled point may sit on a flat step in a filtered
-    view, where its hover still explains it.
-    """
-    n = len(xs)
-    if n == 0:
-        return []
-    last = n - 1
-    min_gap = ((xs[-1] - xs[0]) or 1) * 0.06
-    chosen = [last]
-    for i in sorted(range(n), key=lambda i: -totals[i]):
-        if len(chosen) > limit or totals[i] == 0:
-            break
-        if i == last:
-            continue
-        if all(abs(xs[i] - xs[j]) >= min_gap for j in chosen):
-            chosen.append(i)
-    return sorted(chosen)

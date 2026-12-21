@@ -81,13 +81,16 @@ then per-update, capturing published/updated/rejected transitions with dates.
   fixed vs weeks-since-series-start, so every series is compared at the same
   age; completed series form the cohort that cumulative fans are rescaled
   from.
-* **Per-series dashboard charts**: cumulative CVEs fixed over calendar time,
-  one panel per active series. Every point is a point release and hovers its
-  date, version and jump; the biggest single-release jumps plus the latest
-  release are printed right on the chart. A severity filter (All / Critical /
-  High / Medium / Low / Unscored — CVSS base severity, missing scores
-  bucketed as UNSCORED) swaps every panel to that bucket's pre-rendered
-  variant of the same curve.
+* **Combined dashboard chart**: cumulative CVEs fixed over calendar time,
+  every active series overlaid on one shared calendar axis (one color per
+  series), so a calendar event that lands across the fleet — a coordinated
+  fix batch shipping in several series' releases on the same day — shows up
+  as simultaneous steps in the curves. Every point is a point release and
+  hovers its date, version and jump; the biggest single-release jumps across
+  all series are printed right on the chart, one label per event. A severity
+  filter (All / Critical / High / Medium / Low / Unscored — CVSS base
+  severity, missing scores bucketed as UNSCORED) swaps the chart to that
+  bucket's pre-rendered variant of the same overlay.
 * **Forecasts**:
   * *Next point release*: distribution of per-release fix counts over the
     series' recent trusted releases.
@@ -161,7 +164,7 @@ tests/
   test_metrics.py     metric + era-filter + strak-semantics tests
   test_svgchart.py    table escaping + chart axis/hover/label behavior
   test_trends.py      lifecycle curve points <-> releases lockstep
-  test_dashboard.py   per-series severity chart builders over synthetic curves
+  test_dashboard.py   combined all-series severity chart builders over synthetic curves
 ```
 
 Run the tests: `python3 tests/test_versions.py && python3 tests/test_records.py

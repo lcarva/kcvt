@@ -1,12 +1,13 @@
-"""Per-series severity chart builders over synthetic curves - no database.
+"""Combined all-series severity chart builders over synthetic curves - no database.
 
-The dashboard is one cumulative-CVEs-fixed chart per active series, drawn
-once per severity bucket and toggled client-side.  These tests pin the
-builder contracts: every point hovers its calendar detail (date, release,
-per-bucket jump, cumulative), variants only count their own bucket, notable
-releases (biggest jumps + latest) get printed labels while the rest stay
-hover-only, pre-CNA-era backfill noise stays off the axis, and the
-provisional publish-lag window is shaded.
+The dashboard is one cumulative-CVEs-fixed chart overlaying every active
+series on a shared calendar axis, drawn once per severity bucket and toggled
+client-side.  These tests pin the builder contracts: every point hovers its
+calendar detail (date, release, per-bucket jump, cumulative), variants only
+count their own bucket, the biggest jumps across all series get printed
+labels while the rest stay hover-only, a coordinated release day yields one
+label instead of one per series, pre-CNA-era backfill noise stays off the
+axis, and the provisional publish-lag window is shaded.
 
 One end-to-end test renders the whole page against an in-memory database.
 """
@@ -22,10 +23,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from kcvt import db
 from kcvt.dashboard import (
     SEVERITIES,
-    _notable_indices,
+    _combined_chart,
+    _combined_panel,
+    _notable_events,
     _render,
-    _series_chart,
-    _series_panel,
+    _series_entries,
     _severity_buttons,
 )
 from kcvt.records import CveRecord, DyadRange
@@ -44,7 +46,6 @@ def _curve(series, rows, latest=None):
 TRUSTED_BEFORE = date(2025, 11, 1)
 AS_OF = date(2025, 12, 5)
 ERA = date(2024, 1, 1)
-COLOR = "#2563eb"
 
 CURVE = _curve("7.3", [
     (date(2025, 5, 4), "7.3", {"HIGH": 2, "UNSCORED": 10}),
@@ -55,34 +56,29 @@ CURVE = _curve("7.3", [
     (date(2025, 10, 5), "7.3.10", {"UNSCORED": 7}),
     (date(2025, 12, 1), "7.3.11", {}),  # fix-less latest release
 ])
-INFO = {"latest": "7.3.11"}
+ACTIVE = {"7.3": {"latest": "7.3.11"}}
 
 
-def _chart_svg(curve, sev):
-    """The chart SVG for one severity variant, as the panel builder builds it."""
-    visible = [e for e in curve.events if e[0] >= ERA]
-    xs = [d.toordinal() for d, _v, _deltas in visible]
-    totals = [sum(deltas.values()) for _d, _v, deltas in visible]
-    notable = _notable_indices(xs, totals)
-    return _series_chart(
-        curve.series, curve, sev, visible, notable, COLOR,
-        TRUSTED_BEFORE, AS_OF, ERA,
-    )
+def _chart_svg(active, curves, sev):
+    """The combined chart SVG for one severity variant, as the panel builds it."""
+    series, _skipped = _series_entries(active, curves, ERA)
+    return _combined_chart(sev, series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
 
 
 def test_all_variant_hovers_every_point():
-    svg = _chart_svg(CURVE, "ALL")
+    svg = _chart_svg(ACTIVE, {"7.3": CURVE}, "ALL")
     assert "2025-05-04 · 7.3 · +12 → 12 cumulative" in svg
     assert "2025-09-14 · 7.3.9 · +57 → 77 cumulative" in svg
     assert "2025-12-01 · 7.3.11 · +0 → 84 cumulative" in svg
-    # 7 hover points plus a ring per printed label (4 notables, see below)
-    assert svg.count("<circle") == 7 + 4
+    # 7 hover points plus a ring per printed label: on a one-series fleet
+    # every non-zero jump fits the label budget (see _notable_events)
+    assert svg.count("<circle") == 7 + 6
     # the provisional publish-lag window is shaded
     assert 'fill="#fef9c3"' in svg
 
 
 def test_severity_variant_counts_only_its_bucket():
-    svg = _chart_svg(CURVE, "CRITICAL")
+    svg = _chart_svg(ACTIVE, {"7.3": CURVE}, "CRITICAL")
     assert "2025-05-04 · 7.3 · +0 → 0 cumulative" in svg
     assert "2025-06-15 · 7.3.2 · +0 → 1 cumulative" in svg
     assert "2025-09-14 · 7.3.9 · +3 → 4 cumulative" in svg
@@ -91,43 +87,123 @@ def test_severity_variant_counts_only_its_bucket():
     assert "→ 77 cumulative" not in svg
 
 
-def test_notable_releases_get_printed_labels():
-    svg = _chart_svg(CURVE, "ALL")
-    # the three biggest jumps (7.3 +12, 7.3.9 +57, 7.3.10 +7) and always the
-    # latest release get printed labels
-    for version in ("7.3", "7.3.9", "7.3.10", "7.3.11"):
+def test_labels_mark_the_fleet_wide_biggest_jumps():
+    # a second series with bigger jumps takes the label budget, so 7.3's
+    # smaller jumps and both fix-less latest releases stay hover-only
+    big = _curve("6.6", [
+        (date(2024, 2, 15), "6.6.10", {"HIGH": 150}),
+        (date(2024, 6, 1), "6.6.20", {"HIGH": 100}),
+        (date(2025, 2, 10), "6.6.50", {"UNSCORED": 200}),
+        (date(2025, 8, 1), "6.6.60", {"HIGH": 30}),
+        (date(2025, 11, 20), "6.6.75", {}),
+    ])
+    active = {"7.3": {"latest": "7.3.11"}, "6.6": {"latest": "6.6.75"}}
+    svg = _chart_svg(active, {"7.3": CURVE, "6.6": big}, "ALL")
+    for version in ("6.6.10", "6.6.20", "6.6.50", "6.6.60", "7.3", "7.3.9"):
         assert f">{version}</text>" in svg
-    # everything else stays hover-only
-    for version in ("7.3.1", "7.3.2", "7.3.3"):
+    for version in ("7.3.1", "7.3.2", "7.3.3", "7.3.10", "7.3.11", "6.6.75"):
         assert f">{version}</text>" not in svg
 
 
-def test_every_variant_gets_the_same_notable_labels():
+def test_labels_are_shared_by_every_variant():
     # labels are chosen from the all-severity curve and applied to every
-    # variant, so a label can sit on a flat step in a filtered view
+    # variant, so a label can sit on a flat step in a filtered view; the
+    # fix-less latest release is never pinned as a label any more
     for sev in SEVERITIES:
-        svg = _chart_svg(CURVE, sev)
+        svg = _chart_svg(ACTIVE, {"7.3": CURVE}, sev)
         assert ">7.3.9</text>" in svg
-        assert ">7.3.11</text>" in svg
+        assert ">7.3.11</text>" not in svg
+
+
+def test_coordinated_release_day_gets_one_label():
+    # two series shipping coordinated releases on the same day is one
+    # calendar event: the bigger jump takes the single printed label
+    a = _curve("6.12", [
+        (date(2025, 1, 10), "6.12.10", {"HIGH": 10}),
+        (date(2025, 6, 1), "6.12.20", {"HIGH": 50}),
+    ])
+    b = _curve("6.6", [
+        (date(2025, 1, 10), "6.6.60", {"HIGH": 5}),
+        (date(2025, 6, 1), "6.6.70", {"HIGH": 80}),
+    ])
+    active = {"6.12": {"latest": "6.12.20"}, "6.6": {"latest": "6.6.70"}}
+    series, _skipped = _series_entries(active, {"6.12": a, "6.6": b}, ERA)
+    svg = _combined_chart("ALL", series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
+    assert ">6.6.70</text>" in svg   # the bigger same-day jump
+    assert ">6.12.10</text>" in svg  # the isolated earlier one
+    for version in ("6.12.20", "6.6.60"):
+        assert f">{version}</text>" not in svg
+
+
+def test_notable_events_spread_jumps_apart():
+    # span Jan 1 -> Jun 1 = 151 days, so labels need ~9 days of separation:
+    # the +40 on Feb 4 loses its slot to the +40 on Feb 1
+    c = _curve("6.12", [
+        (date(2025, 1, 1), "6.12.1", {"HIGH": 1}),
+        (date(2025, 2, 1), "6.12.2", {"HIGH": 40}),
+        (date(2025, 2, 4), "6.12.3", {"HIGH": 40}),
+        (date(2025, 3, 15), "6.12.4", {"HIGH": 40}),
+        (date(2025, 6, 1), "6.12.5", {}),
+    ])
+    series, _skipped = _series_entries(
+        {"6.12": {"latest": "6.12.5"}}, {"6.12": c}, ERA
+    )
+    assert _notable_events(series) == [(0, 0), (0, 1), (0, 3)]
+    # a series whose only in-era event is a fix-less release labels nothing
+    flat = _curve("6.12", [
+        (date(2023, 12, 1), "6.12.1", {"HIGH": 5}),  # pre-era backfill
+        (date(2025, 6, 1), "6.12.5", {}),            # flat latest
+    ])
+    series, _skipped = _series_entries(
+        {"6.12": {"latest": "6.12.5"}}, {"6.12": flat}, ERA
+    )
+    assert _notable_events(series) == []
 
 
 def test_panel_wraps_all_variants_with_toggle_classes():
-    panel = _series_panel("7.3", CURVE, INFO, COLOR, TRUSTED_BEFORE, AS_OF, ERA)
+    series, skipped = _series_entries(ACTIVE, {"7.3": CURVE}, ERA)
+    panel = _combined_panel(
+        series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
+    )
     assert panel.count('<div class="sevview') == len(SEVERITIES)
     assert 'class="sevview sev-ALL show"' in panel
     for sev in SEVERITIES[1:]:
         assert f'class="sevview sev-{sev}"' in panel
-    assert "<h2>7.3 · latest 7.3.11</h2>" in panel
+    # the legend names every series on the chart
+    assert 'fill="#374151">7.3</text>' in panel
 
 
-def test_panel_skips_series_without_era_fixes():
+def test_panel_lists_series_that_stay_off_the_chart():
     empty = SeverityCurve(series="7.4", latest_release="7.4", events=[])
-    for curve in (empty, None):
-        panel = _series_panel(
-            "7.4", curve, {"latest": "7.4"}, COLOR, TRUSTED_BEFORE, AS_OF, ERA
-        )
-        assert "No CNA-era CVE fixes" in panel
-        assert "<svg" not in panel
+    active = {"7.3": {"latest": "7.3.11"}, "7.4": {"latest": "7.4"}}
+    series, skipped = _series_entries(active, {"7.3": CURVE, "7.4": empty}, ERA)
+    assert [s.name for s in series] == ["7.3"]
+    panel = _combined_panel(
+        series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
+    )
+    assert "<svg" in panel
+    assert (
+        "Not shown: 7.4 — no CNA-era CVE fixes recorded yet "
+        "(latest release 7.4)" in panel
+    )
+
+    # pre-era-only fixes keep a series off the axis too
+    pre_era = _curve("5.15", [
+        (date(2016, 6, 16), "5.15.1", {"HIGH": 1}),
+    ])
+    series, skipped = _series_entries(
+        {"5.15": {"latest": "5.15.1"}}, {"5.15": pre_era}, ERA
+    )
+    assert series == []
+    assert skipped == ["5.15 — all of its CNA-era fixes predate 2024-01-01"]
+
+    # every series off the chart leaves a bare explanatory panel
+    series, skipped = _series_entries({"7.4": {"latest": "7.4"}}, {"7.4": empty}, ERA)
+    panel = _combined_panel(
+        series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
+    )
+    assert "<svg" not in panel
+    assert "No CNA-era CVE fixes recorded" in panel
 
 
 def test_pre_era_backfill_stays_off_the_axis_but_counted():
@@ -135,7 +211,7 @@ def test_pre_era_backfill_stays_off_the_axis_but_counted():
         (date(2016, 6, 16), "6.6.81", {"HIGH": 1}),  # pre-era backfill noise
         (date(2024, 4, 2), "6.6.10", {"CRITICAL": 2}),
     ])
-    svg = _chart_svg(noisy, "ALL")
+    svg = _chart_svg({"6.6": {"latest": "6.6.10"}}, {"6.6": noisy}, "ALL")
     assert "2016" not in svg
     # the cumulative still counts the backfilled fix
     assert "2024-04-02 · 6.6.10 · +2 → 3 cumulative" in svg
@@ -145,26 +221,15 @@ def test_chart_markup_is_escaped():
     evil = _curve("<b>6.9</b>", [
         (date(2025, 5, 4), "<b>6.9.1</b>", {"HIGH": 5}),
     ])
-    panel = _series_panel(
-        "<b>6.9</b>", evil, {"latest": "<b>6.9.2</b>"}, COLOR,
-        TRUSTED_BEFORE, AS_OF, ERA,
+    active = {"<b>6.9</b>": {"latest": "<b>6.9.2</b>"}}
+    series, _skipped = _series_entries(active, {"<b>6.9</b>": evil}, ERA)
+    panel = _combined_panel(
+        series, _notable_events(series), [], TRUSTED_BEFORE, AS_OF
     )
     assert "<b>6.9</b>" not in panel
-    assert "&lt;b&gt;6.9&lt;/b&gt;" in panel
+    assert "&lt;b&gt;6.9&lt;/b&gt;" in panel  # the legend entry
     assert "<b>6.9.1</b>" not in panel
-    assert "&lt;b&gt;6.9.1&lt;/b&gt;" in panel
-
-
-def test_notable_indices_spread_jumps_and_pin_the_latest():
-    # span 300 -> min gap 18: the +40 at x=103 is too close to the +40 at
-    # x=100, so the next candidate (x=200) takes the slot instead
-    xs = [0, 100, 103, 200, 300]
-    totals = [1, 40, 40, 40, 0]
-    assert _notable_indices(xs, totals) == [0, 1, 3, 4]
-    # the latest release is always pinned, jump or not
-    assert _notable_indices([0, 50], [9, 0]) == [0, 1]
-    # a flat tail (all pre-era) labels nothing but the latest
-    assert _notable_indices([0, 10], [0, 0]) == [1]
+    assert "&lt;b&gt;6.9.1&lt;/b&gt;" in panel  # hover + printed label
 
 
 def test_severity_buttons_toggle_one_variant_at_a_time():
@@ -182,7 +247,7 @@ def test_severity_buttons_toggle_one_variant_at_a_time():
 # ------------------------------------------------------------------ end to end
 
 
-def test_render_produces_one_panel_per_active_series():
+def test_render_overlays_every_active_series_in_one_panel():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript(db.SCHEMA)
@@ -215,15 +280,17 @@ def test_render_produces_one_panel_per_active_series():
         os.unlink(out)
         conn.close()
     assert page.startswith("<!DOCTYPE html>")
-    # one panel for the one active series, all variants inside it
+    # one panel holding one combined chart, all variants inside it
     assert page.count('<div class="panel">') == 1
     assert page.count('<div class="sevview') == len(SEVERITIES)
     assert "sev('sev-CRITICAL', this)" in page
     assert "2024-05-01 · 6.12.5 · +1 → 1 cumulative" in page
+    # the one active series names itself in the legend
+    assert 'fill="#374151">6.12</text>' in page
 
 
-def test_render_orders_panels_highest_series_first():
-    # Panels must follow version order (6.18 > 6.12 > 6.6 > 6.1 > 5.15),
+def test_render_orders_series_highest_first():
+    # The legend must follow version order (6.18 > 6.12 > 6.6 > 6.1 > 5.15),
     # not string order, which would put "6.6" above "6.18".
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
@@ -260,10 +327,20 @@ def test_render_orders_panels_highest_series_first():
     finally:
         os.unlink(out)
         conn.close()
-    assert page.count('<div class="panel">') == len(active)
+    assert page.count('<div class="panel">') == 1
+    # all five series share one chart: every legend entry, in version
+    # order, lives in the default (All) variant's SVG
+    first_svg = page.split("<svg")[1]
     expected = ["6.18", "6.12", "6.6", "6.1", "5.15"]
-    positions = [page.index(f"<h2>{s} · latest") for s in expected]
+    positions = [
+        first_svg.index(f'fill="#374151">{s}</text>') for s in expected
+    ]
     assert positions == sorted(positions)
+    # every series' releases are hovered in that same SVG, one polyline per
+    # series per severity variant across the page
+    for _v, series, _d, _m in active:
+        assert f"· {series}." in first_svg
+    assert page.count("<polyline") == len(active) * len(SEVERITIES)
 
 
 if __name__ == "__main__":
