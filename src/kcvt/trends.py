@@ -11,7 +11,9 @@ Design notes (from the plan):
   weeks are shown as provisional (their counts are still growing).
 * **Lifecycle curves.**  Cumulative CVEs-fixed per series, x = weeks since the
   series' first release, so a 3-month-old branch is compared with every older
-  branch at the same age.
+  branch at the same age.  Every point also records its release (date,
+  version, per-release count), so the dashboard can re-anchor the same curve
+  to the calendar and show which real-world release caused each jump.
 * **Forecast bands.**  An active series' future cumulative path is projected
   by rescaling completed (EOL) series' curves at the same age - an empirical
   conditional quantile forecast, no curve-fitting religion.
@@ -165,6 +167,9 @@ class LifecycleCurve:
     active: bool = False
     latest_release: Optional[str] = None
     points: list[tuple[float, int]] = field(default_factory=list)  # (weeks, cumulative)
+    # per-point release detail, parallel to ``points``:
+    # (released_on, version, cves whose fix shipped in that release)
+    releases: list[tuple[date, str, int]] = field(default_factory=list)
 
     @property
     def total(self) -> int:
@@ -219,11 +224,12 @@ def lifecycle_curves(
                 running += r["n"]
                 d = _to_date(r["released_at"])
                 curve.points.append((((d - start).days) / 7.0, running))
+                curve.releases.append((d, r["version"], r["n"]))
         # always terminate the curve at the latest release (flat extension)
-        if rel_rows and (not curve.points or curve.points[-1][0] < (( _to_date(rel_rows[-1]['released_at']) - start).days) / 7.0):
-            curve.points.append(
-                (((_to_date(rel_rows[-1]["released_at"]) - start).days) / 7.0, running)
-            )
+        last_d = _to_date(rel_rows[-1]["released_at"])
+        if rel_rows and (not curve.points or curve.points[-1][0] < ((last_d - start).days) / 7.0):
+            curve.points.append((((last_d - start).days) / 7.0, running))
+            curve.releases.append((last_d, rel_rows[-1]["version"], 0))
         curves[series] = curve
     return curves
 

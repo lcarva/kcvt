@@ -4,12 +4,18 @@ Hand-rolled primitives good enough for the dashboard's line/band/bar/histogram
 charts: consistent framing, nice-ish ticks, legends, hover titles on points,
 and dashed styling for provisional data.  No interactivity beyond native SVG
 ``<title>`` hovers - the dashboard tabs are plain CSS.
+
+Charts can also use a calendar x axis: pass ``x_is_date=True`` and feed x
+values as ``date.toordinal()`` day numbers.  Ticks then land on month
+boundaries (stepping up to quarters/half-years/years as the span grows) with
+``Apr 2025``-style labels, and default hover titles show ISO dates.
 """
 
 from __future__ import annotations
 
 import html
 import math
+from datetime import date
 from typing import Optional
 
 PALETTE = [
@@ -53,6 +59,44 @@ def _fmt_num(v: float) -> str:
     return f"{v:,.1f}"
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _date_ticks(lo: float, hi: float, max_ticks: int = 12) -> list[tuple[float, str]]:
+    """Month-aligned ``(ordinal, label)`` ticks across a day-ordinal span.
+
+    ``lo``/``hi`` are ``date.toordinal()`` values.  The step grows through
+    1, 2, 3, 6, 12, 24 months until at most ``max_ticks`` ticks fit; steps of
+    a year or more label the bare year.  Ticks land on the first of the month,
+    aligned to the step grid (3 -> Jan/Apr/Jul/Oct, 6 -> Jan/Jul, 12 -> Jan).
+    A span holding no month boundary falls back to one ISO-date label at
+    ``lo``, so the axis is never silently empty.
+    """
+    if hi <= lo:
+        return []
+    d0, d1 = date.fromordinal(int(lo)), date.fromordinal(int(hi))
+    n_months = (d1.year - d0.year) * 12 + d1.month - d0.month
+    for step in (1, 2, 3, 6, 12, 24):
+        if n_months <= step * max_ticks:
+            break
+    out: list[tuple[float, str]] = []
+    mi = d0.year * 12 + (d0.month - 1)
+    mi -= mi % step
+    while True:
+        y, m = divmod(mi, 12)
+        first = date(y, m + 1, 1)
+        if first > d1:
+            break
+        if first >= d0:
+            label = f"{_MONTHS[m]} {y}" if step < 12 else str(y)
+            out.append((float(first.toordinal()), label))
+        mi += step
+    if not out:
+        out.append((lo, d0.isoformat()))
+    return out
+
+
 class Chart:
     """An SVG canvas with axes; add lines, bands, and bars."""
 
@@ -68,12 +112,13 @@ class Chart:
         self.w, self.h = width, height
         self.m_top, self.m_right, self.m_bottom, self.m_left = margin
         self.x_label, self.y_label = x_label, y_label
+        # date mode: x values are day ordinals (date.toordinal()); ticks
+        # become month-boundary labels and default hover titles show ISO dates
         self.x_is_date = x_is_date
         self.parts: list[str] = []
         self.legend: list[tuple[str, str, str]] = []  # (label, color, style)
         self._x_domain: Optional[tuple[float, float]] = None
         self._y_domain: Optional[tuple[float, float]] = None
-        self._x_date_origin: Optional[float] = None
         self.x_tick_labels: dict[float, str] = {}  # tick value -> custom label
 
     # ---------------------------------------------------------- coordinates
@@ -103,6 +148,12 @@ class Chart:
         h = self.h - self.m_top - self.m_bottom - 2 * pad
         return self.h - self.m_bottom - pad - (y - ylo) / (yhi - ylo) * h
 
+    def _fmt_x(self, x: float) -> str:
+        """Human text for an x value: ISO date in date mode, else a number."""
+        if self.x_is_date:
+            return date.fromordinal(int(round(x))).isoformat()
+        return _fmt_num(x)
+
     # ------------------------------------------------------------- elements
 
     def line(
@@ -113,7 +164,16 @@ class Chart:
         dash: bool = False,
         width: float = 1.8,
         titles: bool = False,
+        title_texts: Optional[list[str]] = None,
     ):
+        """Draw a polyline; ``titles``/``title_texts`` add hoverable points.
+
+        ``title_texts`` (one string per point, parallel to ``points``)
+        overrides the default ``x: y`` hover text - used for calendar dates,
+        release names and per-release deltas on the lifecycle charts.  Hover
+        points render for lines up to 400 points long, comfortably above the
+        ~140 releases a busy series ships in the CNA era.
+        """
         if len(points) < 1:
             return self
         pts = " ".join(f"{self._sx(x):.1f},{self._sy(y):.1f}" for x, y in points)
@@ -122,11 +182,15 @@ class Chart:
             f'<polyline points="{pts}" fill="none" stroke="{color}" '
             f'stroke-width="{width}"{d} stroke-linejoin="round"/>'
         )
-        if titles and len(points) <= 80:
-            for x, y in points:
+        if (titles or title_texts is not None) and len(points) <= 400:
+            for i, (x, y) in enumerate(points):
+                if title_texts is not None and i < len(title_texts):
+                    txt = title_texts[i]
+                else:
+                    txt = f"{self._fmt_x(x)}: {_fmt_num(y)}"
                 self.parts.append(
                     f'<circle cx="{self._sx(x):.1f}" cy="{self._sy(y):.1f}" r="2.4" '
-                    f'fill="{color}"><title>{_fmt_num(x)}: {_fmt_num(y)}</title></circle>'
+                    f'fill="{color}"><title>{html.escape(txt)}</title></circle>'
                 )
         if label:
             self.legend.append((label, color, "dash" if dash else "solid"))
@@ -179,7 +243,7 @@ class Chart:
             self.parts.append(
                 f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{bw * (self.w - self.m_left - self.m_right) / span:.1f}" '
                 f'height="{hgt:.1f}" fill="{c}" fill-opacity="{op}">'
-                f"<title>{_fmt_num(x)}: {_fmt_num(y)}{tip}</title></rect>"
+                f"<title>{html.escape(f'{self._fmt_x(x)}: {_fmt_num(y)}{tip}')}</title></rect>"
             )
         if label:
             self.legend.append((label, color, "bar"))
@@ -208,10 +272,16 @@ class Chart:
 
     # -------------------------------------------------------------- render
 
+    def _x_ticks(self) -> list[tuple[float, Optional[str]]]:
+        """(tick, forced_label) pairs; label None means "format numerically"."""
+        xlo, xhi = self._x_domain or (0, 1)
+        if self.x_is_date:
+            return _date_ticks(xlo, xhi)
+        return [(t, None) for t in _nice_ticks(xlo, xhi, 6)]
+
     def render(self, title: str = "") -> str:
         # frame + gridlines + ticks
         grid = []
-        xlo, xhi = self._x_domain or (0, 1)
         ylo, yhi = self._y_domain or (0, 1)
         for t in _nice_ticks(ylo, yhi, 5):
             y = self._sy(t)
@@ -221,9 +291,11 @@ class Chart:
                 f'<text x="{self.m_left - 8}" y="{y + 4:.1f}" text-anchor="end" '
                 f'font-size="11" fill="#6b7280">{_fmt_num(t)}</text>'
             )
-        for t in _nice_ticks(xlo, xhi, 6):
+        for t, forced in self._x_ticks():
             x = self._sx(t)
-            label = self.x_tick_labels.get(round(t, 6), _fmt_num(t))
+            label = self.x_tick_labels.get(round(t, 6))
+            if label is None:
+                label = forced if forced is not None else _fmt_num(t)
             grid.append(
                 f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{self.m_top}" '
                 f'y2="{self.h - self.m_bottom}" stroke="#f3f4f6" stroke-width="1"/>'

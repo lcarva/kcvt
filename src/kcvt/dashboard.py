@@ -4,8 +4,11 @@ Sections (tabs):
 
 * **Overview**  - freshness header, heat/cool signal table with forecasts,
   recent per-release fixed counts and severity splits
-* **Lifecycle** - cumulative CVEs-fixed per series vs weeks-since-series-start;
-  active series highlighted against the historical cohort band
+* **Lifecycle** - cumulative CVEs-fixed per series, told twice: vs
+  weeks-since-series-start (maturity, active series highlighted against the
+  historical cohort band) and on the shared calendar (events - every point
+  hovers its date, release and jump; the largest single-release jumps get
+  their own table)
 * **Rates**     - weekly fix counts per active series with EWMA baselines,
   provisional weeks shaded gray
 * **Forecasts** - fan charts per active series (cohort-rescaled quantiles or
@@ -70,6 +73,7 @@ table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th { text-align:left; font-weight:600; color:var(--muted); border-bottom:2px solid var(--line); padding:6px 8px; }
 td { border-bottom:1px solid var(--line); padding:5px 8px; }
 td.prov, tr.prov td { color:#9ca3af; }
+td.done { color:#9ca3af; }
 .num { text-align:right; font-variant-numeric: tabular-nums; }
 .grid2 { display:grid; grid-template-columns:1fr; gap:12px; }
 @media (min-width: 900px) { .grid2 { grid-template-columns:1fr 1fr; } }
@@ -242,14 +246,40 @@ def _render(conn, data_dir: str, out_path: str, cna_from_year: int, open_after: 
     )
 
     # ------------------------------------------------------------ lifecycle
+    era_start = date(cna_from_year, 1, 1)
     life_chart = _lifecycle_chart(curves, active_names, color_of)
+    cal_chart = _lifecycle_calendar_chart(
+        curves, active_names, color_of, trusted_before, era_start
+    )
+    jump_table = table(
+        ["date", "series", "release", "CVEs fixed in release", "cumulative after"],
+        _jump_rows(curves),
+    )
     lifecycle = (
         '<div class="panel"><h2>Cumulative CVEs fixed, per series</h2>'
         + life_chart
         + '<p class="note">x = weeks since the series first shipped; every series '
         "starts its curve when the kernel.org CNA began (Feb 2024), which is why "
         "long-lived branches enter the chart mid-life. Shaded band: 10th-90th "
-        "percentile of completed series at the same age.</p></div>"
+        "percentile of completed series at the same age. Hover a point for its "
+        "calendar date, the release that caused it and its jump size.</p></div>"
+        + '<div class="panel"><h2>The same curves, on the calendar</h2>'
+        + cal_chart
+        + '<p class="note">x = calendar months from the start of the CNA era, '
+        "shared by every series, so a backport batch that hit several branches "
+        "in the same week shows as a simultaneous jump. A curve that stops "
+        "short of the right edge is a series that reached EOL; one that starts "
+        "above zero had fixes backfilled to before the era. Hover any point "
+        "for its date and release. Yellow = inside the publish-lag window: "
+        "those releases' counts are still growing.</p></div>"
+        + '<div class="panel"><h2>Largest single-release jumps (CNA era)</h2>'
+        + jump_table
+        + '<p class="note">Every step of a cumulative curve is a point release. '
+        "The biggest steps are either a new mainline's first release - which "
+        "inherits every fix merged during its development that has since been "
+        "assigned a CVE - or a bulk backport batch into a stable branch. Dates "
+        "are when the release shipped, not when its CVEs were announced. Gray "
+        "series are completed (no longer receiving fixes).</p></div>"
     )
 
     # ---------------------------------------------------------------- rates
@@ -408,8 +438,94 @@ def _lifecycle_chart(curves, active_names, color_of) -> str:
     for s in active_names:
         c = curves.get(s)
         if c and c.points:
-            chart.line(c.points, color_of[s], s, width=2.2, titles=True)
+            chart.line(
+                c.points, color_of[s], s, width=2.2, title_texts=_point_titles(c)
+            )
     return chart.render("Lifecycle curves - cumulative CVEs fixed per series")
+
+
+def _point_title(d, version: str, delta: int, cum: int) -> str:
+    """Hover text for one curve point: calendar date, release, jump, total."""
+    return f"{d.isoformat()} · {version} · +{delta:,} → {cum:,} cumulative"
+
+
+def _point_titles(curve) -> list[str]:
+    """``_point_title`` for every point of the curve, in order."""
+    return [
+        _point_title(d, version, delta, cum)
+        for (_w, cum), (d, version, delta) in zip(curve.points, curve.releases)
+    ]
+
+
+def _calendar_points(curve, since: date) -> tuple[list, list]:
+    """The curve's points re-anchored to the shared calendar axis.
+
+    Returns ``(points, titles)``: x values are day ordinals, hover titles in
+    lockstep.  Only releases from ``since`` (the CNA era) are kept - the few
+    CNA-era ids whose fixes shipped years earlier would otherwise stretch
+    the axis with a decade of empty space.
+    """
+    pts: list[tuple[float, int]] = []
+    titles: list[str] = []
+    for (_w, cum), (d, version, delta) in zip(curve.points, curve.releases):
+        if d >= since:
+            pts.append((d.toordinal(), cum))
+            titles.append(_point_title(d, version, delta, cum))
+    return pts, titles
+
+
+def _lifecycle_calendar_chart(
+    curves, active_names, color_of, trusted_before: date, since: date
+) -> str:
+    """The same cumulative curves on the shared calendar axis."""
+    per_series = {
+        s: _calendar_points(c, since) for s, c in curves.items() if c.points
+    }
+    all_pts = [pt for pts, _titles in per_series.values() for pt in pts]
+    if not all_pts:
+        return ""
+    chart = Chart(y_label="CVEs fixed (cumulative)", x_is_date=True)
+    chart.set_domains(
+        [x for x, _y in all_pts],
+        [0, max((c.total for c in curves.values()), default=1)],
+        y_zero=True,
+    )
+    # releases inside the publish-lag window are still gaining CVEs
+    chart.vspan(trusted_before.toordinal(), "#fef9c3")
+    # completed series as gray background, then active series on top
+    for s in sorted(per_series):
+        if curves[s].active:
+            continue
+        pts, titles = per_series[s]
+        chart.line(pts, "#d1d5db", width=1.0, title_texts=titles)
+    for s in active_names:
+        if s not in per_series:
+            continue
+        pts, titles = per_series[s]
+        chart.line(pts, color_of[s], s, width=2.2, title_texts=titles)
+    return chart.render(
+        "Lifecycle by calendar date - when each series' fixes landed"
+    )
+
+
+def _jump_rows(curves, limit: int = 12) -> list[list]:
+    """The largest single-release jumps across all series, biggest first."""
+    rows = []
+    for c in curves.values():
+        for (d, version, delta), (_w, cum) in zip(c.releases, c.points):
+            if delta > 0:
+                rows.append((delta, d, c.series, version, cum, c.active))
+    rows.sort(key=lambda r: (-r[0], r[1], r[2]))
+    return [
+        [
+            d.isoformat(),
+            series if active else (series, "done"),
+            version,
+            (f"+{delta:,}", "num"),
+            (f"{cum:,}", "num"),
+        ]
+        for delta, d, series, version, cum, active in rows[:limit]
+    ]
 
 
 def _rate_chart(sig, as_of: date, trusted_before: date, series: str) -> str:

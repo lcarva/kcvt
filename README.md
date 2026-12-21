@@ -79,7 +79,11 @@ then per-update, capturing published/updated/rejected transitions with dates.
   end-of-life backport push and 6.18 cooling −50 %).
 * **Lifecycle curves** (dashboard): cumulative CVEs fixed vs
   weeks-since-series-start, so every series is compared at the same age. The
-  historical band is the 10–90 th percentile of completed series.
+  historical band is the 10–90 th percentile of completed series. The same
+  curves are also drawn on the **shared calendar** (from the start of the CNA
+  era), so spikes and EOLs can be pinned to real dates: every point hovers
+  its date, the release that caused it and its jump size, and the largest
+  single-release jumps get their own table.
 * **Forecasts**:
   * *Next point release*: distribution of per-release fix counts over the
     series' recent trusted releases.
@@ -151,11 +155,14 @@ tests/
   test_versions.py    the Rust test vectors, ported
   test_records.py     parser tests over synthetic trees
   test_metrics.py     metric + era-filter + strak-semantics tests
-  test_svgchart.py    table escaping contract (Raw badge cells)
+  test_svgchart.py    table escaping + chart axis/hover behavior
+  test_trends.py      lifecycle curve points <-> releases lockstep
+  test_dashboard.py   lifecycle chart builders over synthetic curves
 ```
 
 Run the tests: `python3 tests/test_versions.py && python3 tests/test_records.py
-&& python3 tests/test_metrics.py && python3 tests/test_svgchart.py`.
+&& python3 tests/test_metrics.py && python3 tests/test_svgchart.py &&
+python3 tests/test_trends.py && python3 tests/test_dashboard.py`.
 
 ## Validation performed
 
