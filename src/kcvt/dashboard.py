@@ -25,6 +25,7 @@ from datetime import date, datetime, timedelta
 from . import db, metrics, trends
 from .releases import active_series
 from .svgchart import Chart, PALETTE
+from .versions import KernelVersion
 
 SEVERITIES = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNSCORED"]
 
@@ -92,7 +93,9 @@ def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
     era_start = date(cna_from_year, 1, 1)
 
     active = active_series(conn)
-    active_names = sorted(active.keys(), key=lambda s: s, reverse=True)
+    # Version-aware ordering, highest series first: 6.18 above 6.12 above
+    # 6.6 (a plain string sort would put "6.6" above "6.18").
+    active_names = sorted(active.keys(), key=KernelVersion.parse, reverse=True)
     curves = trends.severity_curves(conn, cna_from_year)
     head = metrics.headline(conn, cna_from_year)
     color_of = {s: PALETTE[i % len(PALETTE)] for i, s in enumerate(active_names)}

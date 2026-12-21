@@ -222,6 +222,50 @@ def test_render_produces_one_panel_per_active_series():
     assert "2024-05-01 · 6.12.5 · +1 → 1 cumulative" in page
 
 
+def test_render_orders_panels_highest_series_first():
+    # Panels must follow version order (6.18 > 6.12 > 6.6 > 6.1 > 5.15),
+    # not string order, which would put "6.6" above "6.18".
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(db.SCHEMA)
+    active = [
+        ("6.18.2", "6.18", "2025-05-01", "stable"),
+        ("6.12.5", "6.12", "2024-05-01", "longterm"),
+        ("6.6.30", "6.6", "2024-05-02", "longterm"),
+        ("6.1.90", "6.1", "2024-05-03", "longterm"),
+        ("5.15.100", "5.15", "2024-05-04", "longterm"),
+    ]
+    records = [
+        CveRecord(
+            cve_id=f"CVE-2024-{i:04d}",
+            state="published",
+            id_year=2024,
+            title="t",
+            ranges=[DyadRange("2.6.27", "i" * 40, version, "f" * 40)],
+            cvss_severity="HIGH",
+        )
+        for i, (version, _s, _d, _m) in enumerate(active, start=1)
+    ]
+    assert db.load_records(conn, records)["loaded"] == len(records)
+    conn.executemany(
+        "INSERT INTO releases(version, series, released_at, moniker, eol) VALUES(?,?,?,?,0)",
+        [(v, s, d, m) for v, s, d, m in active],
+    )
+    fd, out = tempfile.mkstemp(suffix=".html")
+    os.close(fd)
+    try:
+        _render(conn, ".", out, 2024, False)
+        with open(out, encoding="utf-8") as fh:
+            page = fh.read()
+    finally:
+        os.unlink(out)
+        conn.close()
+    assert page.count('<div class="panel">') == len(active)
+    expected = ["6.18", "6.12", "6.6", "6.1", "5.15"]
+    positions = [page.index(f"<h2>{s} · latest") for s in expected]
+    assert positions == sorted(positions)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

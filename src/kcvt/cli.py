@@ -32,6 +32,7 @@ from datetime import date, datetime
 
 from . import db, metrics, trends
 from .releases import active_series
+from .versions import KernelVersion
 
 DEFAULT_CNA_YEAR = 2024
 
@@ -174,7 +175,7 @@ def cmd_summary(args) -> int:
     active = active_series(conn)
     parsed = metrics.load_parsed_ranges(conn, cna_year, all_years)
     rows = []
-    for s in sorted(active.keys(), reverse=True):
+    for s in sorted(active.keys(), key=KernelVersion.parse, reverse=True):
         latest = active[s]["latest"]
         aff = len(metrics.affecting_parsed(latest, parsed))
         rows.append([s, active[s]["moniker"], latest, aff])
@@ -258,7 +259,7 @@ def cmd_trends(args) -> int:
     active = active_series(conn)
     curves = trends.lifecycle_curves(conn, cna_year)
     rows = []
-    for s in sorted(active.keys(), reverse=True):
+    for s in sorted(active.keys(), key=KernelVersion.parse, reverse=True):
         sig = trends.heat_cool_signals(conn, s, as_of, prov_days, cna_year)
         f = trends.forecast_cumulative(curves, s, conn, as_of, prov_days, cna_from_year=cna_year)
         nr = trends.forecast_next_release(conn, s, as_of, prov_days, cna_year)
