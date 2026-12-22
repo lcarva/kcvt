@@ -1,14 +1,10 @@
-"""Table + chart tests: escaping contracts and calendar-axis behavior.
+"""Chart tests: calendar-axis behavior, hovers, labels and escaping.
 
-Series names, versions and other cell content come from the database and
-must always be HTML-escaped; only cells explicitly wrapped in ``Raw`` are
-emitted verbatim. The overview signals table relies on ``Raw`` to embed
-badge markup without showing raw HTML in the trend column.
-
-The Chart tests cover the calendar (``x_is_date``) x axis - month-aligned
-ticks instead of raw day ordinals, ISO dates in hover titles - plus the
-per-point ``title_texts`` the lifecycle charts use to hover dates, releases
-and jump sizes.
+The Chart is the dashboard's only drawing surface.  Series names, versions
+and other text come from the database and must always be HTML-escaped.  The
+calendar (``x_is_date``) x axis must show month-aligned ticks instead of raw
+day ordinals, hover titles show ISO dates, printed labels stay inside the
+frame, and the provisional-window span stays inside the axes.
 """
 
 import os
@@ -18,7 +14,7 @@ from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from kcvt.svgchart import Chart, Raw, _date_ticks, table
+from kcvt.svgchart import Chart, _date_ticks
 
 
 def _text_y(svg: str, marker: str):
@@ -29,59 +25,25 @@ def _text_y(svg: str, marker: str):
     return None
 
 
-def test_plain_cells_are_escaped():
-    out = table(["h"], [['<script>alert(1)</script>']])
-    assert "<td>&lt;script&gt;alert(1)&lt;/script&gt;</td>" in out
-    assert "<script>" not in out
-
-
-def test_headers_are_escaped():
-    out = table(["<b>bold</b>"], [[]])
-    assert "<th>&lt;b&gt;bold&lt;/b&gt;</th>" in out
-
-
-def test_tuple_cells_get_class_and_escape_text():
-    out = table(["h"], [[("5<small>", "num prov")]])
-    assert '<td class="num prov">5&lt;small&gt;</td>' in out
-
-
-def test_raw_cells_pass_through_verbatim():
-    out = table(["h"], [[Raw('<span class="badge flat">steady</span>')]])
-    assert '<td><span class="badge flat">steady</span></td>' in out
-    assert "&lt;span" not in out
-
-
-def test_raw_cell_next_to_plain_cells():
-    # regression: the signals table mixes escaped data cells with a Raw badge
-    row = ["6.6<rc>", Raw('<span class="badge heat">heating up +76.0%</span>')]
-    out = table(["series", "trend"], [row])
-    assert "<td>6.6&lt;rc&gt;</td>" in out
-    assert '<td><span class="badge heat">heating up +76.0%</span></td>' in out
-
-
-# ------------------------------------------------------------------ Chart
-
-
 def _chart_with_legend():
     chart = Chart()
     chart.set_domains([0, 10], [0, 10], y_zero=True)
-    chart.band([0, 5], [8, 8], [2, 2], "#93c5fd", "completed-series range (p10-p90)")
     chart.line([(0, 1), (5, 6)], "#2563eb", "6.6")
+    chart.line([(0, 4), (5, 2)], "#0891b2", "6.12")
     return chart
 
 
 def test_title_is_drawn_above_the_legend_row():
-    # regression: title and legend shared the y = m_top - 10 baseline, so the
-    # lifecycle chart's title painted over the "p10-p90" band label and the
-    # first series labels
-    svg = _chart_with_legend().render("Lifecycle curves - cumulative CVEs fixed per series")
-    title_y = _text_y(svg, "Lifecycle curves")
-    legend_y = _text_y(svg, "completed-series range (p10-p90)")
+    # regression: title and legend shared the y = m_top - 10 baseline, so
+    # the chart title painted over the first series labels
+    svg = _chart_with_legend().render("All active series - CVEs fixed (cumulative)")
+    title_y = _text_y(svg, "All active series")
+    legend_y = _text_y(svg, "6.6")
     assert title_y is not None and legend_y is not None
     # own line, clear of the 13px title's descent and the legend's ascent
     assert legend_y - title_y >= 14
     # every legend label keeps its baseline just above the plot area
-    assert _text_y(svg, "6.6") == legend_y == 46  # default m_top - 10
+    assert _text_y(svg, "6.6") == _text_y(svg, "6.12") == 46  # default m_top - 10
 
 
 def test_title_without_legend_keeps_its_baseline():
@@ -91,8 +53,8 @@ def test_title_without_legend_keeps_its_baseline():
 
 def test_no_title_renders_legend_as_before():
     svg = _chart_with_legend().render()
-    assert _text_y(svg, "Lifecycle curves") is None
-    assert _text_y(svg, "completed-series range (p10-p90)") == 46
+    assert _text_y(svg, "All active series") is None
+    assert _text_y(svg, "6.6") == 46
 
 
 def test_title_is_escaped():
@@ -162,8 +124,8 @@ def test_hover_title_text_is_escaped():
 
 def test_long_lines_keep_their_hover_points():
     # regression: hover circles silently vanished above 80 points, which is
-    # every big series on the lifecycle charts (6.6 ships ~140 point releases
-    # in the CNA era) - exactly the lines that need date hovers
+    # every big series on the dashboard's charts (6.6 ships ~140 point
+    # releases in the CNA era) - exactly the lines that need date hovers
     pts = [(float(i), i) for i in range(150)]
     chart = Chart()
     chart.set_domains([0, 150], [0, 150], y_zero=True)

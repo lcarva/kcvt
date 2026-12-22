@@ -27,6 +27,7 @@ from kcvt.dashboard import (
     SEVERITIES,
     _chart_panels,
     _combined_chart,
+    _headline,
     _notable_events,
     _per_release_chart,
     _render,
@@ -317,6 +318,53 @@ def test_severity_buttons_toggle_one_variant_at_a_time():
 
 
 # ------------------------------------------------------------------ end to end
+
+
+def test_headline_counts_and_cna_era_gate():
+    # _headline feeds the dashboard note: published + CNA-era only, so the
+    # rejected record and the pre-CNA backfill id are excluded
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(db.SCHEMA)
+    records = [
+        CveRecord(
+            cve_id="CVE-2024-000001", state="published", id_year=2024,
+            title="t", cvss_score=9.0, cvss_severity="CRITICAL",
+            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.113", "f" * 40)],
+        ),
+        CveRecord(
+            cve_id="CVE-2024-000002", state="published", id_year=2024,
+            title="t",
+            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.50", "f" * 40)],
+        ),
+        CveRecord(
+            cve_id="CVE-2025-000003", state="published", id_year=2025,
+            title="t",
+            ranges=[DyadRange("6.1.50", "i" * 40, "6.1.90", "f" * 40)],
+        ),
+        CveRecord(
+            cve_id="CVE-2026-000004", state="published", id_year=2026,
+            title="t",
+            ranges=[DyadRange("7.2.6", "i" * 40, "0", "f" * 40)],
+        ),
+        CveRecord(
+            cve_id="CVE-2022-000005", state="published", id_year=2022,
+            title="t",
+            ranges=[DyadRange("3.2", "i" * 40, "5.10.1", "f" * 40)],
+        ),
+        CveRecord(
+            cve_id="CVE-2024-000006", state="rejected", id_year=2024,
+            title="t",
+            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.113", "f" * 40)],
+        ),
+    ]
+    assert db.load_records(conn, records)["loaded"] == len(records)
+    head = _headline(conn)
+    assert head["published_total"] == 4
+    assert head["scored_total"] == 1
+    sev = {r["severity"]: r["n"] for r in head["by_severity"]}
+    assert sev == {"CRITICAL": 1, "UNSCORED": 3}
+    conn.close()
 
 
 def test_render_overlays_every_active_series_in_two_panels():

@@ -1,9 +1,8 @@
 """Kernel version parsing and comparison.
 
 A faithful Python port of the kernel.org CNA's own semantics, defined in
-``tools/cve_utils/src/version_utils.rs`` and ``tools/strak/src/main.rs`` of the
-vulns.git repository.  Keeping these identical is what makes ``kcvt`` query
-results agree with the CNA's ``strak`` tool:
+``tools/cve_utils/src/version_utils.rs`` of the vulns.git repository,
+verified against the Rust test vectors in ``tests/test_versions.py``:
 
 * A version is ``mainline`` if it has exactly two components (``7.4``),
   or three components starting with ``2.6``/``2.4`` (``2.6.27``),
@@ -14,12 +13,8 @@ results agree with the CNA's ``strak`` tool:
 * Otherwise comparison is component-wise with zero padding:
   ``4.19.123 > 4.19.12``, ``6.1 > 6.0.100``.
 
-Ancestry (``is_ancestor``) implements the "fast path" version-only logic of
-``strak``'s ``do_is_ancestor``: an *empty* version ("0") is the root of
-everything; a version is an ancestor of a test kernel if they share a major
-and it sorts ``<=`` it, or if it is a mainline release that sorts ``<`` the
-test kernel (everything merged in mainline ``6.12`` is contained in, say,
-``6.12.113`` and ``7.3``).
+The ordering drives chart series sorting (``6.18`` above ``6.6``) and the
+release calendar's notion of a series' newest release.
 """
 
 from __future__ import annotations
@@ -119,14 +114,6 @@ class KernelVersion:
         a, b = self.major(), other.major()
         return bool(a) and bool(b) and a == b
 
-    def is_empty(self) -> bool:
-        """The '0' placeholder used by dyads for unknown/absent versions."""
-        return (
-            self.version == "0"
-            or self.components == ()
-            or self.components == (0,)
-        )
-
     # -------------------------------------------------------------- ordering
 
     def __eq__(self, other: object) -> bool:
@@ -166,53 +153,6 @@ class KernelVersion:
             b = other.rc_num if other.rc_num is not None else 0
             return (a > b) - (a < b)
         return 0
-
-
-EMPTY_VERSION = KernelVersion.parse("0")
-
-
-def compare_kernel_versions(a: str, b: str) -> int:
-    """Compare two version strings: -1/0/1 (port of the Rust helper)."""
-    if a == b:
-        return 0
-    va, vb = KernelVersion.parse(a), KernelVersion.parse(b)
-    return va._cmp(vb)
-
-
-def is_ancestor(first: KernelVersion, test: KernelVersion) -> bool:
-    """Version-only "is ``first`` contained in ``test``" check.
-
-    Ports the fast paths of ``strak``'s ``do_is_ancestor``: equal versions are
-    treated as contained (a bug introduced in 6.12.113 is present in 6.12.113;
-    a fix released in 6.12.113 is present in 6.12.113).
-    """
-    if first.is_empty():
-        # The root of the tree: everyone contains it.
-        return True
-    if first.major_matches(test):
-        return first <= test
-    if first.is_mainline() and first < test:
-        return True
-    return False
-
-
-def cve_affects(version: str, ranges: list[tuple[str, str]]) -> bool:
-    """Is ``version`` vulnerable, given a CVE's (introduced, fixed) pairs?
-
-    Mirrors ``strak``'s ``print_unfixed_cves``: vulnerable iff some introduced
-    side is an ancestor of ``version`` and no fixed side is.
-    """
-    test = KernelVersion.parse(version)
-    must_look = False
-    for introduced, fixed in ranges:
-        if is_ancestor(KernelVersion.parse(introduced), test):
-            must_look = True
-            fixed_v = KernelVersion.parse(fixed)
-            if fixed_v.is_empty():
-                continue
-            if is_ancestor(fixed_v, test):
-                return False  # a fix reached the test version
-    return must_look
 
 
 def series_of(version: str) -> str:

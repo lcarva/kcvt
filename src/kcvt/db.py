@@ -6,13 +6,11 @@ The database is the tool's single state.  It holds:
                       derived from the vulns.git history)
 * ``cve_fixes``     - one row per dyad range (introduced/fixed per branch)
 * ``releases``      - the kernel release calendar (see releases.py)
-* ``record_changes``- per-CVE state/re revision events (published / updated /
-                      rejected), used for revision tracking and status deltas
-* ``snapshots``     - one row per update run: run metadata + a JSON aggregate
-                      payload for freshness and what-knew-when comparison
+* ``snapshots``     - one row per update run (run metadata, for freshness and
+                      what-knew-when comparison)
 * ``meta``          - key/value state (last vulns.git HEAD, schema version...)
 
-Time series for trends are always recomputed from cve_fixes + releases +
+Dashboard time series are always recomputed from cve_fixes + releases +
 cves.published_at; snapshots are audit points, not the trend x-axis, so
 irregular update cadences are harmless by design.
 """
@@ -27,7 +25,7 @@ from typing import Iterable, Optional
 
 from .records import CveRecord
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -77,21 +75,13 @@ CREATE TABLE IF NOT EXISTS releases(
 );
 CREATE INDEX IF NOT EXISTS idx_releases_series ON releases(series);
 
-CREATE TABLE IF NOT EXISTS record_changes(
-  cve_id TEXT NOT NULL,
-  changed_at TEXT NOT NULL,
-  change TEXT NOT NULL,
-  PRIMARY KEY(cve_id, changed_at, change)
-);
-
 CREATE TABLE IF NOT EXISTS snapshots(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   taken_at TEXT NOT NULL,
   head TEXT,
   new_cves INTEGER,
   updated_cves INTEGER,
-  rejected_cves INTEGER,
-  payload TEXT NOT NULL
+  rejected_cves INTEGER
 );
 """
 
@@ -102,8 +92,23 @@ def utcnow_iso() -> str:
 
 def connect(data_dir: str) -> sqlite3.Connection:
     os.makedirs(data_dir, exist_ok=True)
-    conn = sqlite3.connect(os.path.join(data_dir, "kcvt.db"))
+    path = os.path.join(data_dir, "kcvt.db")
+    conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
+    try:
+        existing = conn.execute(
+            "SELECT value FROM meta WHERE key='schema_version'"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        existing = None  # fresh database, no tables yet
+    if existing and existing["value"] != SCHEMA_VERSION:
+        conn.close()
+        raise SystemExit(
+            f"{path} was built by an older kcvt (schema version "
+            f"{existing['value']}, this kcvt expects {SCHEMA_VERSION})."
+            " Delete it and run 'kcvt update' to rebuild - everything is"
+            " recomputable from the vulns.git clone."
+        )
     conn.executescript(SCHEMA)
     set_meta(conn, "schema_version", SCHEMA_VERSION)
     return conn
@@ -197,13 +202,6 @@ def load_records(
     return stats
 
 
-def record_change(conn: sqlite3.Connection, cve_id: str, changed_at: str, change: str) -> None:
-    conn.execute(
-        "INSERT OR IGNORE INTO record_changes(cve_id, changed_at, change) VALUES(?,?,?)",
-        (cve_id, changed_at, change),
-    )
-
-
 def set_timeline(
     conn: sqlite3.Connection,
     cve_id: str,
@@ -235,69 +233,22 @@ def set_timeline(
     )
 
 
-def snapshot_payload(conn: sqlite3.Connection, cna_from_year: int) -> dict:
-    """Compact aggregate payload for one snapshot row."""
-    payload: dict = {"cna_from_year": cna_from_year}
-
-    row = conn.execute(
-        "SELECT COUNT(*) n FROM cves WHERE state='published' AND id_year >= ?",
-        (cna_from_year,),
-    ).fetchone()
-    payload["cna_published"] = row["n"]
-
-    row = conn.execute(
-        "SELECT COUNT(*) n FROM cves WHERE state='rejected' AND id_year >= ?",
-        (cna_from_year,),
-    ).fetchone()
-    payload["cna_rejected"] = row["n"]
-
-    row = conn.execute(
-        "SELECT COUNT(*) n FROM cves WHERE cvss_score IS NOT NULL AND state='published'"
-        " AND id_year >= ?",
-        (cna_from_year,),
-    ).fetchone()
-    payload["cna_scored"] = row["n"]
-
-    payload["by_year"] = {
-        str(y): n
-        for y, n in conn.execute(
-            "SELECT id_year, COUNT(*) FROM cves WHERE state='published'"
-            " GROUP BY id_year ORDER BY id_year"
-        ).fetchall()
-    }
-
-    payload["series_totals"] = {
-        s: n
-        for s, n in conn.execute(
-            """SELECT r.series series, COUNT(DISTINCT f.cve_id) n
-               FROM cve_fixes f JOIN releases r ON f.fixed_version = r.version
-               JOIN cves c ON c.cve_id = f.cve_id
-               WHERE c.state='published' AND c.id_year >= ?
-               GROUP BY r.series ORDER BY r.series""",
-            (cna_from_year,),
-        ).fetchall()
-    }
-    return payload
-
-
 def take_snapshot(
     conn: sqlite3.Connection,
     head: Optional[str],
     new_cves: int,
     updated_cves: int,
     rejected_cves: int,
-    payload: dict,
 ) -> int:
     cur = conn.execute(
-        "INSERT INTO snapshots(taken_at, head, new_cves, updated_cves, rejected_cves, payload)"
-        " VALUES(?,?,?,?,?,?)",
+        "INSERT INTO snapshots(taken_at, head, new_cves, updated_cves, rejected_cves)"
+        " VALUES(?,?,?,?,?)",
         (
             utcnow_iso(),
             head,
             new_cves,
             updated_cves,
             rejected_cves,
-            json.dumps(payload),
         ),
     )
     conn.commit()

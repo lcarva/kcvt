@@ -1,8 +1,8 @@
 """Tiny SVG chart builders (zero-dependency dashboard rendering).
 
-Hand-rolled primitives good enough for the dashboard's line/band/bar/histogram
-charts: consistent framing, nice-ish ticks, legends, hover titles on points,
-printed labels on notable points, and dashed styling for provisional data.
+Hand-rolled primitives good enough for the dashboard's charts: consistent
+framing, nice-ish ticks, legends, hover titles on points, printed labels on
+notable points, and calendar-span shading for the provisional window.
 No interactivity beyond native SVG ``<title>`` hovers - the dashboard's
 severity filter toggles pre-rendered variants with a few lines of JS.
 
@@ -29,11 +29,6 @@ PALETTE = [
     "#be185d",  # pink
     "#4b5563",  # gray
 ]
-
-BAND_FILL = {
-    "0.1-0.9": "#dbeafe",
-    "0.25-0.75": "#bfdbfe",
-}
 
 
 def _nice_ticks(lo: float, hi: float, n: int = 5) -> list[float]:
@@ -99,7 +94,7 @@ def _date_ticks(lo: float, hi: float, max_ticks: int = 12) -> list[tuple[float, 
 
 
 class Chart:
-    """An SVG canvas with axes; add lines, bands, and bars."""
+    """An SVG canvas with axes; add lines, shaded spans and labeled points."""
 
     def __init__(
         self,
@@ -117,10 +112,9 @@ class Chart:
         # become month-boundary labels and default hover titles show ISO dates
         self.x_is_date = x_is_date
         self.parts: list[str] = []
-        self.legend: list[tuple[str, str, str]] = []  # (label, color, style)
+        self.legend: list[tuple[str, str]] = []  # (label, color)
         self._x_domain: Optional[tuple[float, float]] = None
         self._y_domain: Optional[tuple[float, float]] = None
-        self.x_tick_labels: dict[float, str] = {}  # tick value -> custom label
 
     # ---------------------------------------------------------- coordinates
 
@@ -162,7 +156,6 @@ class Chart:
         points: list[tuple[float, float]],
         color: str,
         label: str = "",
-        dash: bool = False,
         width: float = 1.8,
         titles: bool = False,
         title_texts: Optional[list[str]] = None,
@@ -171,17 +164,16 @@ class Chart:
 
         ``title_texts`` (one string per point, parallel to ``points``)
         overrides the default ``x: y`` hover text - used for calendar dates,
-        release names and per-release deltas on the lifecycle charts.  Hover
+        release names and per-release deltas on the dashboard's charts.  Hover
         points render for lines up to 400 points long, comfortably above the
         ~140 releases a busy series ships in the CNA era.
         """
         if len(points) < 1:
             return self
         pts = " ".join(f"{self._sx(x):.1f},{self._sy(y):.1f}" for x, y in points)
-        d = ' stroke-dasharray="5,3"' if dash else ""
         self.parts.append(
             f'<polyline points="{pts}" fill="none" stroke="{color}" '
-            f'stroke-width="{width}"{d} stroke-linejoin="round"/>'
+            f'stroke-width="{width}" stroke-linejoin="round"/>'
         )
         if (titles or title_texts is not None) and len(points) <= 400:
             for i, (x, y) in enumerate(points):
@@ -194,71 +186,7 @@ class Chart:
                     f'fill="{color}"><title>{html.escape(txt)}</title></circle>'
                 )
         if label:
-            self.legend.append((label, color, "dash" if dash else "solid"))
-        return self
-
-    def band(
-        self,
-        xs: list[float],
-        y0: list[float],
-        y1: list[float],
-        fill: str,
-        label: str = "",
-        opacity: float = 0.35,
-    ):
-        if not xs:
-            return self
-        up = " ".join(f"{self._sx(x):.1f},{self._sy(y):.1f}" for x, y in zip(xs, y0))
-        down = " ".join(f"{self._sx(x):.1f},{self._sy(y):.1f}" for x, y in zip(xs, reversed(y1)))
-        self.parts.append(
-            f'<polygon points="{up} {down}" fill="{fill}" fill-opacity="{opacity}" '
-            f'stroke="none"/>'
-        )
-        if label:
-            self.legend.append((label, fill, "band"))
-        return self
-
-    def bars(
-        self,
-        xs: list[float],
-        ys: list[float],
-        color: str,
-        label: str = "",
-        provisional: Optional[list[bool]] = None,
-        width_frac: float = 0.7,
-    ):
-        if not xs:
-            return self
-        xlo, xhi = self._x_domain or (0, 1)
-        span = (xhi - xlo) or 1
-        n = max(len(xs), 2)
-        bw = span / n * width_frac
-        for i, (x, y) in enumerate(zip(xs, ys)):
-            prov = provisional[i] if provisional else False
-            c = color if not prov else "#9ca3af"
-            op = 1.0 if not prov else 0.45
-            x0 = self._sx(x) - bw / 2 * (self.w - self.m_left - self.m_right) / span
-            y0, y1 = self._sy(y), self._sy(0 if (self._y_domain or (0, 1))[0] <= 0 else (self._y_domain or (0,1))[0])
-            hgt = max(0.5, y0 - y1)
-            tip = f" (provisional)" if prov else ""
-            self.parts.append(
-                f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{bw * (self.w - self.m_left - self.m_right) / span:.1f}" '
-                f'height="{hgt:.1f}" fill="{c}" fill-opacity="{op}">'
-                f"<title>{html.escape(f'{self._fmt_x(x)}: {_fmt_num(y)}{tip}')}</title></rect>"
-            )
-        if label:
-            self.legend.append((label, color, "bar"))
-        return self
-
-    def hline(self, y: float, color: str = "#9ca3af", dash: bool = True, label: str = ""):
-        ypix = self._sy(y)
-        d = ' stroke-dasharray="4,4"' if dash else ""
-        self.parts.append(
-            f'<line x1="{self.m_left}" x2="{self.w - self.m_right}" '
-            f'y1="{ypix:.1f}" y2="{ypix:.1f}" stroke="{color}" stroke-width="1"{d}/>'
-        )
-        if label:
-            self.legend.append((label, color, "dash"))
+            self.legend.append((label, color))
         return self
 
     def vspan(self, x: float, color: str = "#f3f4f6", to: Optional[float] = None):
@@ -327,9 +255,7 @@ class Chart:
             )
         for t, forced in self._x_ticks():
             x = self._sx(t)
-            label = self.x_tick_labels.get(round(t, 6))
-            if label is None:
-                label = forced if forced is not None else _fmt_num(t)
+            label = forced if forced is not None else _fmt_num(t)
             grid.append(
                 f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{self.m_top}" '
                 f'y2="{self.h - self.m_bottom}" stroke="#f3f4f6" stroke-width="1"/>'
@@ -352,24 +278,11 @@ class Chart:
         legend_svg = []
         lx = self.m_left + 4
         ly = self.m_top - 10 if self.m_top >= 30 else 12
-        for label, color, style in self.legend:
-            if style == "band":
-                legend_svg.append(
-                    f'<rect x="{lx}" y="{ly - 7}" width="14" height="9" fill="{color}" '
-                    f'fill-opacity="0.5"/>'
-                )
-            elif style == "bar":
-                legend_svg.append(f'<rect x="{lx}" y="{ly - 7}" width="12" height="9" fill="{color}"/>')
-            elif style == "dash":
-                legend_svg.append(
-                    f'<line x1="{lx}" x2="{lx + 14}" y1="{ly - 3}" y2="{ly - 3}" '
-                    f'stroke="{color}" stroke-width="2" stroke-dasharray="4,3"/>'
-                )
-            else:
-                legend_svg.append(
-                    f'<line x1="{lx}" x2="{lx + 14}" y1="{ly - 3}" y2="{ly - 3}" '
-                    f'stroke="{color}" stroke-width="2"/>'
-                )
+        for label, color in self.legend:
+            legend_svg.append(
+                f'<line x1="{lx}" x2="{lx + 14}" y1="{ly - 3}" y2="{ly - 3}" '
+                f'stroke="{color}" stroke-width="2"/>'
+            )
             legend_svg.append(
                 f'<text x="{lx + 18}" y="{ly}" font-size="11" fill="#374151">'
                 f"{html.escape(label)}</text>"
@@ -396,36 +309,3 @@ class Chart:
             f'width="100%" style="max-width:{self.w}px;background:#fff">'
             f"{body}</svg>"
         )
-
-
-class Raw(str):
-    """Pre-rendered HTML for a table cell: emitted verbatim, never escaped.
-
-    ``table()`` escapes all cell content by default; wrap a cell in ``Raw``
-    to opt out when the caller has already composed safe markup (dynamic
-    parts escaped by hand, tags authored by the renderer).
-    """
-
-
-def table(
-    headers: list[str],
-    rows: list[list],
-    cls: str = "",
-) -> str:
-    """Simple HTML table; cells are HTML-escaped unless wrapped in ``Raw``."""
-    head = "".join(f"<th>{html.escape(str(h))}</th>" for h in headers)
-    body = []
-    for r in rows:
-        tds = []
-        for cell in r:
-            if isinstance(cell, Raw):  # trusted pre-rendered HTML
-                tds.append(f"<td>{cell}</td>")
-            elif isinstance(cell, tuple):  # (text, class)
-                tds.append(f'<td class="{cell[1]}">{html.escape(str(cell[0]))}</td>')
-            else:
-                tds.append(f"<td>{html.escape(str(cell))}</td>")
-        body.append("<tr>" + "".join(tds) + "</tr>")
-    return (
-        f'<table class="{cls}"><thead><tr>{head}</tr></thead>'
-        f"<tbody>{''.join(body)}</tbody></table>"
-    )

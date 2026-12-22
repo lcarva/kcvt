@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kcvt"
 version = "0.1.0"
-description = "Linux kernel CVE tracker: per-release CVE counts, live updates, and trend analysis from the kernel.org CNA vulns.git repository"
+description = "Linux kernel CVE tracker: per-series CVE fix trends and a self-contained HTML dashboard from the kernel.org CNA vulns.git repository"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

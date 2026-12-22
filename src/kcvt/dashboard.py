@@ -29,7 +29,7 @@ import os
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from . import db, metrics, trends
+from . import db, trends
 from .releases import active_series
 from .svgchart import Chart, PALETTE
 from .versions import KernelVersion
@@ -75,6 +75,32 @@ def _d(value: str) -> date:
     return datetime.fromisoformat(value).date()
 
 
+def _headline(conn, cna_from_year: int = 2024) -> dict:
+    """Headline counts for the dashboard note (CNA era, published only)."""
+    era = " AND c.id_year >= ?"
+    params = [cna_from_year]
+    out: dict = {}
+    out["published_total"] = conn.execute(
+        f"SELECT COUNT(*) FROM cves c WHERE c.state='published'{era}", params
+    ).fetchone()[0]
+    out["scored_total"] = conn.execute(
+        f"SELECT COUNT(*) FROM cves c"
+        f" WHERE c.cvss_score IS NOT NULL AND c.state='published'{era}",
+        params,
+    ).fetchone()[0]
+    out["by_severity"] = [
+        dict(r)
+        for r in conn.execute(
+            f"""SELECT COALESCE(cvss_severity, 'UNSCORED') AS severity, COUNT(*) AS n
+                FROM cves c WHERE c.state='published'{era}
+                GROUP BY COALESCE(cvss_severity, 'UNSCORED')
+                ORDER BY n DESC""",
+            params,
+        )
+    ]
+    return out
+
+
 def render_dashboard(
     data_dir: str,
     out_path: str = "dashboard.html",
@@ -102,7 +128,7 @@ def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
         active_series(conn), trends.severity_curves(conn, cna_from_year), era_start
     )
     notable = _notable_events(series)
-    head = metrics.headline(conn, cna_from_year)
+    head = _headline(conn, cna_from_year)
 
     freshness = (
         f'<span class="badge {"ok" if age_days <= 3 else "stale"}">'
@@ -156,7 +182,7 @@ def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
   (CVE-ToU) and kernel.org release metadata. Metrics follow the CNA's own
   dyad semantics: a CVE is &quot;fixed in&quot; the release carrying its
   fix. CNA era = CVE id-year >= {cna_from_year}; older GSD-backfilled ids
-  are excluded by default (query them with --all-years).
+  are excluded.
 </footer>
 </div></body></html>"""
 

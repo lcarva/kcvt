@@ -10,8 +10,7 @@ Flow (idempotent, gap-agnostic):
 4. re-parse every affected CVE's current file set from the working tree and
    upsert it
 5. refresh the release calendar
-6. append a snapshot row (run metadata + aggregate payload) and remember the
-   new HEAD
+6. append a snapshot row (run metadata) and remember the new HEAD
 
 Because every trend series is keyed on release dates and history-derived
 publication dates - never on "when kcvt happened to run" - it does not matter
@@ -103,8 +102,6 @@ def _parse_many(vulns_root: str, cve_ids) -> list:
 def run_update(
     data_dir: str,
     render: bool = True,
-    verbose: bool = False,
-    cna_from_year: int = 2024,
 ) -> dict:
     """Execute one update run; returns a stats dict for reporting."""
     result: dict = {}
@@ -124,8 +121,8 @@ def run_update(
 
     if rebuild:
         conn.executescript(
-            "DELETE FROM cves; DELETE FROM cve_fixes; DELETE FROM record_changes;"
-            " DELETE FROM snapshots; DELETE FROM meta WHERE key='last_head';"
+            "DELETE FROM cves; DELETE FROM cve_fixes; DELETE FROM snapshots;"
+            " DELETE FROM meta WHERE key='last_head';"
         )
         old_head = None
 
@@ -160,9 +157,8 @@ def run_update(
     load_stats = db.load_records(conn, parsed)
     result["load"] = load_stats
 
-    # ---- apply timelines + record change log
+    # ---- apply timelines
     new_cves = updated_cves = rejected_cves = 0
-    change_rows = []
     for cve_id, tl in timeline_map.items():
         db.set_timeline(
             conn,
@@ -171,8 +167,6 @@ def run_update(
             rejected_at=tl.rejected_at,
             last_changed_at=tl.last_changed_at,
         )
-        for date, change in tl.changes:
-            change_rows.append((cve_id, date, change))
         existed = cve_id in pre_state
         if tl.ever_published and not existed:
             new_cves += 1
@@ -180,11 +174,6 @@ def run_update(
             updated_cves += 1
         if tl.ever_rejected and existed and pre_state[cve_id] != "rejected":
             rejected_cves += 1
-    if change_rows:
-        conn.executemany(
-            "INSERT OR IGNORE INTO record_changes(cve_id, changed_at, change) VALUES(?,?,?)",
-            change_rows,
-        )
     conn.commit()
     result["new_cves"] = new_cves
     result["updated_cves"] = updated_cves
@@ -205,8 +194,7 @@ def run_update(
     result["calendar"] = cal_stats
 
     # ---- snapshot + bookkeeping
-    payload = db.snapshot_payload(conn, cna_from_year)
-    snap_id = db.take_snapshot(conn, head_now, new_cves, updated_cves, rejected_cves, payload)
+    snap_id = db.take_snapshot(conn, head_now, new_cves, updated_cves, rejected_cves)
     db.set_meta(conn, "last_head", head_now)
     db.set_meta(conn, "last_update", db.utcnow_iso())
     result["snapshot_id"] = snap_id
@@ -217,7 +205,7 @@ def run_update(
         from .dashboard import render_dashboard
 
         out = os.path.join(data_dir, "dashboard.html")
-        render_dashboard(data_dir, out_path=out, cna_from_year=cna_from_year)
+        render_dashboard(data_dir, out_path=out)
         result["dashboard"] = out
 
     return result

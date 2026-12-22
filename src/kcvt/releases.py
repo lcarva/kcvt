@@ -13,7 +13,7 @@ the CVE data can reference.  Two sources, both official kernel.org endpoints:
 
 Release dates power the time axis of every trend (a CVE fix "landed" in the
 wild on the date the point release containing it was published), and the
-series start dates anchor the lifecycle curves.
+EOL/moniker flags define which series the dashboard treats as active.
 """
 
 from __future__ import annotations
