@@ -30,7 +30,7 @@ from __future__ import annotations
 import html
 import os
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from . import db, trends
 from .svgchart import Chart, PALETTE
@@ -76,9 +76,7 @@ CHART_NOTE = (
     "shows the same releases as their own additional fix counts.  "
     "Several curves stepping on the same date mark one calendar event "
     "hitting every affected series at once.  Printed labels mark the "
-    "biggest single-release jumps across all series.  Yellow shading = "
-    "the last {prov_days}d publish-lag window, where counts are still "
-    "growing.  "
+    "biggest single-release jumps across all series."
 )
 
 
@@ -128,9 +126,6 @@ def _render(conn, project, out_path, open_after) -> str:
     age_days = (date.today() - as_of).days
     severities = project.severities
 
-    lag = trends.lag_distribution(conn, project.era_from_year)
-    prov_days = lag["p95"]
-    trusted_before = as_of - timedelta(days=prov_days)
     era_start = project.era_start
 
     series, skipped = _series_entries(
@@ -154,9 +149,9 @@ def _render(conn, project, out_path, open_after) -> str:
         else ""
     )
 
-    panels = _chart_panels(project, series, notable, skipped, trusted_before, as_of)
+    panels = _chart_panels(project, series, notable, skipped, as_of)
 
-    note = CHART_NOTE.format(prov_days=prov_days) + project.severity_note(head)
+    note = CHART_NOTE + project.severity_note(head)
 
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -272,7 +267,7 @@ def _series_entries(project, active, curves, era_start: date):
 # ------------------------------------------------------------------ charts
 
 
-def _chart_panels(project, series, notable, skipped, trusted_before: date, as_of: date) -> str:
+def _chart_panels(project, series, notable, skipped, as_of: date) -> str:
     """The dashboard's two chart panels: cumulative trend, per-release deltas.
 
     Both charts overlay the same series on the same calendar axis with the
@@ -292,10 +287,10 @@ def _chart_panels(project, series, notable, skipped, trusted_before: date, as_of
     )
     subject = getattr(project, "chart_subject", "All active series")
     cumulative = _sev_views(
-        _combined_chart, series, notable, trusted_before, as_of, severities, subject
+        _combined_chart, series, notable, as_of, severities, subject
     )
     per_release = _sev_views(
-        _per_release_chart, series, notable, trusted_before, as_of, severities, subject
+        _per_release_chart, series, notable, as_of, severities, subject
     )
     return (
         f'<div class="panel">{cumulative}</div>'
@@ -303,17 +298,17 @@ def _chart_panels(project, series, notable, skipped, trusted_before: date, as_of
     )
 
 
-def _sev_views(build, series, notable, trusted_before: date, as_of: date, severities, subject: str) -> str:
+def _sev_views(build, series, notable, as_of: date, severities, subject: str) -> str:
     """One sevview div per severity variant of one chart builder."""
     return "".join(
         f'<div class="sevview sev-{sev}{" show" if sev == "ALL" else ""}">'
-        + build(sev, series, notable, trusted_before, as_of, subject)
+        + build(sev, series, notable, as_of, subject)
         + "</div>"
         for sev in severities
     )
 
 
-def _combined_chart(sev, series, notable, trusted_before: date, as_of: date, subject: str = "All active series") -> str:
+def _combined_chart(sev, series, notable, as_of: date, subject: str = "All active series") -> str:
     """One severity variant of the all-series overlay, as SVG."""
     all_points = [p for s in series for p in s.variants[sev][0]]
     chart = Chart(x_is_date=True, y_label="CVEs fixed (cumulative)")
@@ -322,8 +317,6 @@ def _combined_chart(sev, series, notable, trusted_before: date, as_of: date, sub
     if x_hi <= x_lo:
         x_hi = x_lo + 1
     chart.set_domains([x_lo, x_hi], [0, max(p[1] for p in all_points)], y_zero=True)
-    # releases inside the publish-lag window are still gaining CVEs
-    chart.vspan(trusted_before.toordinal(), "#fef9c3")
     for s in series:
         points, titles = s.variants[sev]
         chart.line(points, s.color, label=s.name, width=2.2, title_texts=titles)
@@ -336,7 +329,7 @@ def _combined_chart(sev, series, notable, trusted_before: date, as_of: date, sub
     )
 
 
-def _per_release_chart(sev, series, notable, trusted_before: date, as_of: date, subject: str = "All active series") -> str:
+def _per_release_chart(sev, series, notable, as_of: date, subject: str = "All active series") -> str:
     """One severity variant of the per-release overlay, as SVG.
 
     The cumulative chart's mirror - same axis, colors, hovers and printed
@@ -351,8 +344,6 @@ def _per_release_chart(sev, series, notable, trusted_before: date, as_of: date, 
     if x_hi <= x_lo:
         x_hi = x_lo + 1
     chart.set_domains([x_lo, x_hi], [0, max(p[1] for p in all_points)], y_zero=True)
-    # releases inside the publish-lag window are still gaining CVEs
-    chart.vspan(trusted_before.toordinal(), "#fef9c3")
     for s in series:
         points, titles = s.per_release[sev]
         chart.line(points, s.color, label=s.name, width=2.2, title_texts=titles)

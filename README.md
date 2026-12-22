@@ -45,15 +45,8 @@ in bulk batches (a single week in November 2026 saw ~1,950 announcements);
 curl coordinates a dozen advisories with one release day; Kubernetes
 retroactively assigns CVEs. Every trend therefore keys on the *release
 date of the point release that carries each fix*, not on announcement
-dates. The dashboard shades the recent publish-lag window where counts
-are still growing; the lag model behind it reports a median of 14 days,
-p95 52, for the kernel.
-
-**The provisional window.** Because of that lag, the most recent ~7 weeks
-of kernel fix data are incomplete. The window is shaded, so a quiet
-recent week is never mistaken for a cooling trend. The same machinery
-runs for curl and Kubernetes with their own (much smaller) lag
-distributions.
+dates. That same lag means the most recent weeks of fix data are still
+incomplete: a quiet recent week is not a cooling trend.
 
 **On-demand and gap-agnostic.** `kcvt update` is the only refresh trigger;
 nothing is scheduled for you. The kernel walks the vulns.git commit range
@@ -183,7 +176,7 @@ src/kcvt/
     db.py                schema, loaders, snapshots
     project.py           the per-project adapter contract
     update.py            the on-demand update runner
-    trends.py            publish-lag model + severity curves
+    trends.py            severity curves
     svgchart.py          minimal SVG chart primitives
     dashboard.py         single-file HTML dashboard rendering
     index.py             the landing page

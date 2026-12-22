@@ -1,4 +1,4 @@
-"""Trend model behind every dashboard: publish lag and severity curves.
+"""Trend model behind every dashboard: severity curves.
 
 Design notes (project-agnostic - the queries below run against the
 canonical cves/cve_fixes/releases tables for any project):
@@ -7,9 +7,6 @@ canonical cves/cve_fixes/releases tables for any project):
   so announcement counts are bursty noise.  Every count here is keyed on
   the release date of the point release that carries each fix, which is
   stable the moment a release ships.
-* **Provisional window.**  The fix->publication lag distribution's 95th
-  percentile defines how recent a week can be and still be trusted; the
-  dashboard shades that window, where counts are still growing.
 * **Severity curves.**  The combined charts split the same fix events by
   severity bucket (NULL -> UNSCORED); each bucket's cumulative curve is a
   re-aggregation of the identical attribution, so filtering to
@@ -19,7 +16,6 @@ canonical cves/cve_fixes/releases tables for any project):
 from __future__ import annotations
 
 import sqlite3
-import statistics
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Optional
@@ -31,70 +27,6 @@ def _to_date(value: Optional[str]) -> Optional[date]:
     if "T" in value:
         return datetime.fromisoformat(value).date()
     return date.fromisoformat(value)
-
-
-# ---------------------------------------------------------------------- lag
-
-
-def lag_distribution(
-    conn: sqlite3.Connection, from_year: int = 0
-) -> dict:
-    """Fix-release -> publication lag stats, in days.
-
-    Per CVE: publication date minus the earliest release date among its fixed
-    versions.  Negative lags (fix release postdating first publication, i.e.
-    later backports) are counted separately.
-    """
-    rows = conn.execute(
-        """SELECT c.cve_id, c.published_at,
-                  MIN(rel.released_at) AS first_fix
-           FROM cves c
-           JOIN cve_fixes f ON f.cve_id = c.cve_id AND f.fixed_version != '0'
-           JOIN releases rel ON rel.version = f.fixed_version
-           WHERE c.state='published' AND c.id_year >= ? AND c.published_at IS NOT NULL
-           GROUP BY c.cve_id""",
-        (from_year,),
-    ).fetchall()
-
-    lags: list[int] = []
-    negatives = 0
-    for r in rows:
-        pub = _to_date(r["published_at"])
-        fix = _to_date(r["first_fix"])
-        if not pub or not fix:
-            continue
-        lag = (pub - fix).days
-        if lag < 0:
-            negatives += 1
-            continue
-        lags.append(lag)
-
-    lags.sort()
-
-    def pct(p: float) -> int:
-        if not lags:
-            return 0
-        idx = min(len(lags) - 1, int(len(lags) * p))
-        return lags[idx]
-
-    return {
-        "n": len(lags),
-        "negatives": negatives,
-        "median": pct(0.5),
-        "p75": pct(0.75),
-        "p90": pct(0.90),
-        "p95": pct(0.95),
-        "max": lags[-1] if lags else 0,
-        "mean": round(statistics.fmean(lags), 1) if lags else 0,
-        # histogram buckets: 0-7, 8-14, 15-30, 31-60, 61-90, >90
-        "histogram": [
-            (
-                f"{lo}-{hi}" if hi < 10**9 else f">{lo}",
-                sum(1 for l in lags if lo <= l <= hi),
-            )
-            for lo, hi in [(0, 7), (8, 14), (15, 30), (31, 60), (61, 90), (91, 10**9)]
-        ],
-    }
 
 
 # --------------------------------------------------------- severity curves

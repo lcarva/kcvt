@@ -195,19 +195,6 @@ def test_label_point_places_text_above_or_below_the_point():
     assert y_above < y_below
 
 
-def test_vspan_stays_inside_the_frame():
-    # a provisional window starting left of the domain must not spill over
-    # the y-axis labels
-    lo, hi = _CNA_SPAN
-    chart = Chart(x_is_date=True)
-    chart.set_domains([lo, hi], [0, 100], y_zero=True)
-    chart.vspan(lo - 400, "#fef9c3")
-    rect = re.search(r'<rect x="([\d.]+)" y="(\d+)" width="([\d.]+)"', chart.render())
-    assert rect is not None
-    assert float(rect.group(1)) >= chart.m_left
-    assert float(rect.group(1)) + float(rect.group(3)) <= chart.w - chart.m_right
-
-
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

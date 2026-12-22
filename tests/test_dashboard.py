@@ -8,10 +8,10 @@ against the kernel project adapter: every point hovers its calendar detail
 (date, release, per-bucket jump - and the running total on the cumulative
 chart), variants only count their own bucket, the biggest jumps across all
 series get printed labels on both charts while the rest stay hover-only, a
-coordinated release day yields one label instead of one per series,
-pre-CNA-era backfill noise stays off the axis, and the provisional
-publish-lag window is shaded.  A second end-to-end test renders the curl
-adapter over synthetic data to pin the parameterization itself.
+coordinated release day yields one label instead of one per series, and
+pre-CNA-era backfill noise stays off the axis.  A second end-to-end test
+renders the curl adapter over synthetic data to pin the parameterization
+itself.
 
 One end-to-end test renders the whole page against an in-memory database.
 """
@@ -51,7 +51,6 @@ def _curve(series, rows, latest=None):
     )
 
 
-TRUSTED_BEFORE = date(2025, 11, 1)
 AS_OF = date(2025, 12, 5)
 ERA = date(2024, 1, 1)
 
@@ -70,13 +69,13 @@ ACTIVE = {"7.3": {"latest": "7.3.11"}}
 def _chart_svg(active, curves, sev):
     """The combined chart SVG for one severity variant, as the panels build it."""
     series, _skipped = _series_entries(KERNEL, active, curves, ERA)
-    return _combined_chart(sev, series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
+    return _combined_chart(sev, series, _notable_events(series), AS_OF)
 
 
 def _delta_svg(active, curves, sev):
     """The per-release chart SVG for one severity variant."""
     series, _skipped = _series_entries(KERNEL, active, curves, ERA)
-    return _per_release_chart(sev, series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
+    return _per_release_chart(sev, series, _notable_events(series), AS_OF)
 
 
 def test_all_variant_hovers_every_point():
@@ -87,8 +86,6 @@ def test_all_variant_hovers_every_point():
     # 7 hover points plus a ring per printed label: on a one-series fleet
     # every non-zero jump fits the label budget (see _notable_events)
     assert svg.count("<circle") == 7 + 6
-    # the provisional publish-lag window is shaded
-    assert 'fill="#fef9c3"' in svg
 
 
 def test_severity_variant_counts_only_its_bucket():
@@ -142,7 +139,7 @@ def test_coordinated_release_day_gets_one_label():
     ])
     active = {"6.12": {"latest": "6.12.20"}, "6.6": {"latest": "6.6.70"}}
     series, _skipped = _series_entries(KERNEL, active, {"6.12": a, "6.6": b}, ERA)
-    svg = _combined_chart("ALL", series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
+    svg = _combined_chart("ALL", series, _notable_events(series), AS_OF)
     assert ">6.6.70</text>" in svg   # the bigger same-day jump
     assert ">6.12.10</text>" in svg  # the isolated earlier one
     for version in ("6.12.20", "6.6.60"):
@@ -161,8 +158,6 @@ def test_per_release_variant_hovers_each_release_delta():
     assert "cumulative" not in svg
     # 7 hover points plus a ring per printed label, like the chart above
     assert svg.count("<circle") == 7 + 6
-    # the provisional publish-lag window is shaded here too
-    assert 'fill="#fef9c3"' in svg
 
 
 def test_per_release_severity_variant_counts_only_its_bucket():
@@ -232,9 +227,7 @@ def test_notable_events_spread_jumps_apart():
 
 def test_panels_wrap_all_variants_with_toggle_classes():
     series, skipped = _series_entries(KERNEL, ACTIVE, {"7.3": CURVE}, ERA)
-    panels = _chart_panels(
-        KERNEL, series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
-    )
+    panels = _chart_panels(KERNEL, series, _notable_events(series), skipped, AS_OF)
     # one panel per chart, each holding every severity variant
     assert panels.count('<div class="panel">') == 2
     assert panels.count('<div class="sevview') == 2 * len(SEVERITIES)
@@ -255,9 +248,7 @@ def test_panels_list_series_that_stay_off_the_chart():
         KERNEL, active, {"7.3": CURVE, "7.4": empty}, ERA
     )
     assert [s.name for s in series] == ["7.3"]
-    panels = _chart_panels(
-        KERNEL, series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
-    )
+    panels = _chart_panels(KERNEL, series, _notable_events(series), skipped, AS_OF)
     assert panels.count("<svg") == 2 * len(SEVERITIES)
     # one shared note explains the missing series for both charts
     assert panels.count("Not shown:") == 1
@@ -280,9 +271,7 @@ def test_panels_list_series_that_stay_off_the_chart():
     series, skipped = _series_entries(
         KERNEL, {"7.4": {"latest": "7.4"}}, {"7.4": empty}, ERA
     )
-    panels = _chart_panels(
-        KERNEL, series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
-    )
+    panels = _chart_panels(KERNEL, series, _notable_events(series), skipped, AS_OF)
     assert "<svg" not in panels
     assert "No CNA-era CVE fixes recorded" in panels
 
@@ -304,9 +293,7 @@ def test_chart_markup_is_escaped():
     ])
     active = {"<b>6.9</b>": {"latest": "<b>6.9.2</b>"}}
     series, _skipped = _series_entries(KERNEL, active, {"<b>6.9</b>": evil}, ERA)
-    panels = _chart_panels(
-        KERNEL, series, _notable_events(series), [], TRUSTED_BEFORE, AS_OF
-    )
+    panels = _chart_panels(KERNEL, series, _notable_events(series), [], AS_OF)
     assert "<b>6.9</b>" not in panels
     assert "&lt;b&gt;6.9&lt;/b&gt;" in panels  # the legend entry
     assert "<b>6.9.1</b>" not in panels

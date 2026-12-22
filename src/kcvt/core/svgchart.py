@@ -189,20 +189,6 @@ class Chart:
             self.legend.append((label, color))
         return self
 
-    def vspan(self, x: float, color: str = "#f3f4f6", to: Optional[float] = None):
-        """Shade everything right of x (provisional zone), inside the frame."""
-        xpix = self._sx(x)
-        x0 = max(xpix, self.m_left)
-        width = self.w - self.m_right - x0
-        if width <= 0:
-            return self
-        self.parts.append(
-            f'<rect x="{x0:.1f}" y="{self.m_top}" '
-            f'width="{width:.1f}" '
-            f'height="{self.h - self.m_top - self.m_bottom:.1f}" fill="{color}"/>'
-        )
-        return self
-
     def label_point(
         self, x: float, y: float, text: str, color: str = "#111827", above: bool = True
     ):
