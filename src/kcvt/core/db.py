@@ -1,14 +1,16 @@
 """SQLite storage: schema, loaders, snapshots.
 
-The database is the tool's single state.  It holds:
+The database is the tool's single state, one per project under
+``<data-dir>/<project>/``.  It holds:
 
 * ``cves``          - one row per CVE (current parsed state + timeline dates
-                      derived from the vulns.git history)
-* ``cve_fixes``     - one row per dyad range (introduced/fixed per branch)
-* ``releases``      - the kernel release calendar (see releases.py)
+                      derived from the source's publication record)
+* ``cve_fixes``     - one row per fix range (introduced/fixed per branch)
+* ``releases``      - the project's release calendar (see each project's
+                      releases module)
 * ``snapshots``     - one row per update run (run metadata, for freshness and
                       what-knew-when comparison)
-* ``meta``          - key/value state (last vulns.git HEAD, schema version...)
+* ``meta``          - key/value state (last source head, schema version...)
 
 Dashboard time series are always recomputed from cve_fixes + releases +
 cves.published_at; snapshots are audit points, not the trend x-axis, so
@@ -23,7 +25,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from .records import CveRecord
+from .model import CveRecord
 
 SCHEMA_VERSION = "2"
 
@@ -107,7 +109,7 @@ def connect(data_dir: str) -> sqlite3.Connection:
             f"{path} was built by an older kcvt (schema version "
             f"{existing['value']}, this kcvt expects {SCHEMA_VERSION})."
             " Delete it and run 'kcvt update' to rebuild - everything is"
-            " recomputable from the vulns.git clone."
+            " recomputable from the project's source."
         )
     conn.executescript(SCHEMA)
     set_meta(conn, "schema_version", SCHEMA_VERSION)
@@ -135,7 +137,7 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 def load_records(
     conn: sqlite3.Connection, records: Iterable[CveRecord]
 ) -> dict:
-    """Upsert parsed records (and their dyad ranges) into the database."""
+    """Upsert parsed records (and their fix ranges) into the database."""
     stats = {"loaded": 0, "ranges": 0, "warnings": 0}
     cve_rows = []
     fix_rows = []
@@ -211,9 +213,9 @@ def set_timeline(
 ) -> None:
     """Update the timeline columns of a CVE row (None means 'leave as-is').
 
-    Callers pass dates derived from the walk range they just processed, so
+    Callers pass dates derived from the walk or feed they just processed, so
     unconditional assignment is correct for both backfill (full range) and
-    incremental (new commits only) runs.
+    incremental (new items only) runs.
     """
     assignments, params = [], []
     if published_at is not None:

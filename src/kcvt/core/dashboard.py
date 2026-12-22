@@ -1,25 +1,28 @@
-"""The dashboard: a single self-contained HTML file with inline SVG charts.
+"""The dashboards: one single-file HTML page per project.
 
-Two combined charts overlay every active kernel series over shared
-calendar time, one color per the legend.  The first stacks up each series'
+Two combined charts overlay every active series over shared calendar
+time, one color per the legend.  The first stacks up each series'
 cumulative count of CVEs fixed by its point releases; the second replots
 every release as its own additional fix count, so a single release that
 carried an outsized fix batch stands apart from the climb.  Because every
-curve rides the same calendar axis, a calendar event that lands across the
-fleet - a coordinated fix batch shipping in several series' releases on
-the same day - shows up as simultaneous steps (and spikes) in the curves.
-Every point on a curve is one release and hovers its date, version and
-jump; the biggest single-release jumps across all series are printed right
-on both charts.
+curve rides the same calendar axis, a calendar event that lands across
+the fleet - a coordinated fix batch shipping in several series' releases
+on the same day - shows up as simultaneous steps (and spikes) in the
+curves.  Every point on a curve is one release and hovers its date,
+version and jump; the biggest single-release jumps across all series are
+printed right on both charts.
 
-A severity filter - All / Critical / High / Medium / Low / UNSCORED -
-swaps the charts to pre-rendered per-bucket variants of the same overlay.
-The variants are server-rendered SVGs toggled by a few lines of vanilla
-JS, so the file stays dependency-free and works offline.
+A severity filter (the project's buckets, e.g. All / Critical / High /
+Medium / Low / Unscored) swaps the charts to pre-rendered per-bucket
+variants of the same overlay.  The variants are server-rendered SVGs
+toggled by a few lines of vanilla JS, so the file stays dependency-free
+and works offline.
 
-Everything is recomputed from the database at render time, keyed on release
-dates and history-derived publication dates, so a stale dashboard never
+Everything is recomputed from the database at render time, keyed on
+release dates and source publication dates, so a stale dashboard never
 misleads: the header states what the data is "as of" and how old that is.
+All project-specific wording (title, era note, severity note, footer,
+severity buckets, version ordering) comes from the project adapter.
 """
 
 from __future__ import annotations
@@ -30,11 +33,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from . import db, trends
-from .releases import active_series
 from .svgchart import Chart, PALETTE
-from .versions import KernelVersion
-
-SEVERITIES = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNSCORED"]
 
 SEV_JS = """
 <script>
@@ -70,15 +69,27 @@ header h1 { font-size: 22px; margin: 8px 0 2px; }
 footer { color: var(--muted); font-size:12px; margin-top:26px; line-height:1.6; }
 """
 
+CHART_NOTE = (
+    "Each curve is one active series, colored per the legend; each point "
+    "is a point release - hover any for its date, version and jump.  "
+    "The upper chart runs each series' cumulative total; the lower one "
+    "shows the same releases as their own additional fix counts.  "
+    "Several curves stepping on the same date mark one calendar event "
+    "hitting every affected series at once.  Printed labels mark the "
+    "biggest single-release jumps across all series.  Yellow shading = "
+    "the last {prov_days}d publish-lag window, where counts are still "
+    "growing.  "
+)
+
 
 def _d(value: str) -> date:
     return datetime.fromisoformat(value).date()
 
 
-def _headline(conn, cna_from_year: int = 2024) -> dict:
-    """Headline counts for the dashboard note (CNA era, published only)."""
+def _headline(conn, from_year: int = 0) -> dict:
+    """Headline counts for the dashboard note (in-era, published only)."""
     era = " AND c.id_year >= ?"
-    params = [cna_from_year]
+    params = [from_year]
     out: dict = {}
     out["published_total"] = conn.execute(
         f"SELECT COUNT(*) FROM cves c WHERE c.state='published'{era}", params
@@ -101,34 +112,35 @@ def _headline(conn, cna_from_year: int = 2024) -> dict:
     return out
 
 
-def render_dashboard(
-    data_dir: str,
-    out_path: str = "dashboard.html",
-    cna_from_year: int = 2024,
-    open_after: bool = False,
-) -> str:
-    conn = db.connect(data_dir)
+def render_dashboard(project, project_dir: str, out_path: str = "", open_after: bool = False) -> str:
+    conn = db.connect(project_dir)
     try:
-        return _render(conn, data_dir, out_path, cna_from_year, open_after)
+        if not out_path:
+            out_path = os.path.join(project_dir, "dashboard.html")
+        return _render(conn, project, out_path, open_after)
     finally:
         conn.close()
 
 
-def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
+def _render(conn, project, out_path, open_after) -> str:
     snap = db.last_snapshot(conn)
     as_of = _d(snap["taken_at"]) if snap else date.today()
     age_days = (date.today() - as_of).days
+    severities = project.severities
 
-    lag = trends.lag_distribution(conn, cna_from_year)
+    lag = trends.lag_distribution(conn, project.era_from_year)
     prov_days = lag["p95"]
     trusted_before = as_of - timedelta(days=prov_days)
-    era_start = date(cna_from_year, 1, 1)
+    era_start = project.era_start
 
     series, skipped = _series_entries(
-        active_series(conn), trends.severity_curves(conn, cna_from_year), era_start
+        project,
+        project.active_series(conn),
+        trends.severity_curves(conn, project),
+        era_start,
     )
     notable = _notable_events(series)
-    head = _headline(conn, cna_from_year)
+    head = _headline(conn, project.era_from_year)
 
     freshness = (
         f'<span class="badge {"ok" if age_days <= 3 else "stale"}">'
@@ -137,52 +149,32 @@ def _render(conn, data_dir, out_path, cna_from_year, open_after) -> str:
         + "</span>"
     )
     source = (
-        f" · source: kernel.org CNA vulns.git @ {(snap['head'] or '')[:12]}"
+        f" · source: {html.escape(project.source_label)} @ {(snap['head'] or '')[:12]}"
         if snap and snap["head"]
         else ""
     )
 
-    panels = _chart_panels(series, notable, skipped, trusted_before, as_of)
+    panels = _chart_panels(project, series, notable, skipped, trusted_before, as_of)
 
-    unscored = next(
-        (r["n"] for r in head["by_severity"] if r["severity"] == "UNSCORED"), 0
-    )
-    note = (
-        "Each curve is one active series, colored per the legend; each point "
-        "is a point release - hover any for its date, version and jump.  "
-        "The upper chart runs each series' cumulative total; the lower one "
-        "shows the same releases as their own additional fix counts.  "
-        "Several curves stepping on the same date mark one calendar event "
-        "hitting every affected series at once.  Printed labels mark the "
-        "biggest single-release jumps across all series.  Yellow shading = "
-        f"the last {prov_days}d publish-lag window, where counts are still "
-        "growing.  Severity buckets are CVSS base severity; UNSCORED = "
-        "published without a CVSS score "
-        f"({unscored:,} of {head['published_total']:,} CNA-era CVEs; "
-        f"{head['scored_total']:,} scored)."
-    )
+    note = CHART_NOTE.format(prov_days=prov_days) + project.severity_note(head)
 
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>Linux kernel CVE tracker</title>
+<title>{html.escape(project.page_title)}</title>
 <style>{CSS}</style>{SEV_JS}
 </head><body><div class="wrap">
 <header>
-  <h1>Linux kernel CVEs per release</h1>
+  <h1>{html.escape(project.heading)}</h1>
   <div class="sub">{freshness}{source}</div>
 </header>
 <div class="sevbar">
   <span class="sevlabel">severity:</span>
-  {_severity_buttons()}
+  {_severity_buttons(severities)}
 </div>
 {panels}
 <p class="note">{html.escape(note)}</p>
 <footer>
-  kcvt - kernel CVE tracker. Data: git.kernel.org/pub/scm/linux/security/vulns.git
-  (CVE-ToU) and kernel.org release metadata. Metrics follow the CNA's own
-  dyad semantics: a CVE is &quot;fixed in&quot; the release carrying its
-  fix. CNA era = CVE id-year >= {cna_from_year}; older GSD-backfilled ids
-  are excluded.
+  {project.footer}
 </footer>
 </div></body></html>"""
 
@@ -199,12 +191,12 @@ def _sev_label(sev: str) -> str:
     return "All" if sev == "ALL" else sev.capitalize()
 
 
-def _severity_buttons() -> str:
+def _severity_buttons(severities: list[str]) -> str:
     """The global single-select severity control, All active by default."""
     return "".join(
         f'<button class="sevbtn{" active" if i == 0 else ""}" '
         f"onclick=\"sev('sev-{sev}', this)\">{_sev_label(sev)}</button>"
-        for i, sev in enumerate(SEVERITIES)
+        for i, sev in enumerate(severities)
     )
 
 
@@ -231,29 +223,32 @@ class _SeriesCurves:
     per_release: dict
 
 
-def _series_entries(active, curves, era_start: date):
+def _series_entries(project, active, curves, era_start: date):
     """Fold the active series into chart entries, highest series first.
 
-    Series without CNA-era fixes - or with none left once pre-era backfill
+    Series without in-era fixes - or with none left once pre-era backfill
     is kept off the axis - stay off the charts and come back as note
     fragments, so the panels can say why below them instead of drawing
     empty axes.  Colors run the palette in version-aware order (6.18 above
     6.12 above 6.6; a plain string sort would put "6.6" above "6.18").
     """
+    severities = project.severities
     entries, skipped = [], []
-    for i, name in enumerate(sorted(active, key=KernelVersion.parse, reverse=True)):
+    for i, name in enumerate(sorted(active, key=project.version_key, reverse=True)):
         curve = curves.get(name)
         if curve is None or curve.total == 0:
             skipped.append(
-                f"{html.escape(name)} — no CNA-era CVE fixes recorded yet "
-                f"(latest release {html.escape(active[name]['latest'])})"
+                f"{html.escape(name)} — no {project.era_adjective}CVE fixes "
+                f"recorded yet (latest release "
+                f"{html.escape(active[name]['latest'])})"
             )
             continue
         # pre-era backfill noise stays off the axis (its deltas still count)
         visible = [e for e in curve.events if e[0] >= era_start]
         if not visible:
             skipped.append(
-                f"{html.escape(name)} — all of its CNA-era fixes predate "
+                f"{html.escape(name)} — all of its "
+                f"{project.era_adjective}fixes predate "
                 f"{era_start.isoformat()}"
             )
             continue
@@ -264,10 +259,10 @@ def _series_entries(active, curves, era_start: date):
                 visible=visible,
                 variants={
                     sev: _variant_points(curve, sev, visible, era_start)
-                    for sev in SEVERITIES
+                    for sev in severities
                 },
                 per_release={
-                    sev: _delta_points(sev, visible) for sev in SEVERITIES
+                    sev: _delta_points(sev, visible) for sev in severities
                 },
             )
         )
@@ -277,7 +272,7 @@ def _series_entries(active, curves, era_start: date):
 # ------------------------------------------------------------------ charts
 
 
-def _chart_panels(series, notable, skipped, trusted_before: date, as_of: date) -> str:
+def _chart_panels(project, series, notable, skipped, trusted_before: date, as_of: date) -> str:
     """The dashboard's two chart panels: cumulative trend, per-release deltas.
 
     Both charts overlay the same series on the same calendar axis with the
@@ -285,17 +280,21 @@ def _chart_panels(series, notable, skipped, trusted_before: date, as_of: date) -
     severity variant, and the global severity bar toggles the pair
     together, so the filter always applies to both charts as one view.
     """
+    severities = project.severities
     if not series:
         return (
-            '<div class="panel"><p class="note">No CNA-era CVE fixes recorded '
+            '<div class="panel"><p class="note">No '
+            f"{project.era_adjective}CVE fixes recorded "
             "for any active series yet.</p></div>"
         )
     skipped_note = (
         f'<p class="note">Not shown: {"; ".join(skipped)}.</p>' if skipped else ""
     )
-    cumulative = _sev_views(_combined_chart, series, notable, trusted_before, as_of)
+    cumulative = _sev_views(
+        _combined_chart, series, notable, trusted_before, as_of, severities
+    )
     per_release = _sev_views(
-        _per_release_chart, series, notable, trusted_before, as_of
+        _per_release_chart, series, notable, trusted_before, as_of, severities
     )
     return (
         f'<div class="panel">{cumulative}</div>'
@@ -303,13 +302,13 @@ def _chart_panels(series, notable, skipped, trusted_before: date, as_of: date) -
     )
 
 
-def _sev_views(build, series, notable, trusted_before: date, as_of: date) -> str:
+def _sev_views(build, series, notable, trusted_before: date, as_of: date, severities) -> str:
     """One sevview div per severity variant of one chart builder."""
     return "".join(
         f'<div class="sevview sev-{sev}{" show" if sev == "ALL" else ""}">'
         + build(sev, series, notable, trusted_before, as_of)
         + "</div>"
-        for sev in SEVERITIES
+        for sev in severities
     )
 
 

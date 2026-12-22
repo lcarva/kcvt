@@ -1,11 +1,14 @@
-"""kcvt - Linux kernel CVE tracker.
+"""kcvt — multi-project CVE tracker.
 
-Tracks CVEs per Linux kernel release from the kernel.org CNA's official
-``vulns.git`` repository (https://git.kernel.org/pub/scm/linux/security/vulns.git),
-with on-demand refresh and a single-file HTML dashboard of per-series CVE
-fix trends.
+Per-series CVE fix trends and a self-contained HTML dashboard per
+project, from each project's own authoritative source:
 
-Zero external dependencies: Python standard library only.
+* **Linux kernel** — the kernel.org CNA's ``vulns.git``
+* **Kubernetes** — the Security Response Committee's official CVE feed
+* **curl** — curl.se's OSV-format vulnerability database
+
+On-demand refresh (no scheduler shipped), one SQLite database per
+project, zero external dependencies: Python standard library only.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

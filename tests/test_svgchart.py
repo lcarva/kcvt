@@ -14,7 +14,7 @@ from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from kcvt.svgchart import Chart, _date_ticks
+from kcvt.core.svgchart import Chart, _date_ticks
 
 
 def _text_y(svg: str, marker: str):

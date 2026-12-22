@@ -1,17 +1,18 @@
-"""Trend model behind the dashboard: publish lag and severity curves.
+"""Trend model behind every dashboard: publish lag and severity curves.
 
-Design notes:
+Design notes (project-agnostic - the queries below run against the
+canonical cves/cve_fixes/releases tables for any project):
 
-* **Fix dates, not announcement dates.**  The CNA publishes in bulk batches,
-  so announcement counts are bursty noise.  Every count here is keyed on the
-  release date of the point release that carries each fix, which is stable the
-  moment a release ships.
+* **Fix dates, not announcement dates.**  Sources publish in bulk batches,
+  so announcement counts are bursty noise.  Every count here is keyed on
+  the release date of the point release that carries each fix, which is
+  stable the moment a release ships.
 * **Provisional window.**  The fix->publication lag distribution's 95th
   percentile defines how recent a week can be and still be trusted; the
   dashboard shades that window, where counts are still growing.
-* **Severity curves.**  The dashboard's combined charts split the same fix
-  events by CVSS severity bucket (NULL -> UNSCORED); each bucket's cumulative
-  curve is a re-aggregation of the identical attribution, so filtering to
+* **Severity curves.**  The combined charts split the same fix events by
+  severity bucket (NULL -> UNSCORED); each bucket's cumulative curve is a
+  re-aggregation of the identical attribution, so filtering to
   "critical only" changes no semantics, only the tally.
 """
 
@@ -36,7 +37,7 @@ def _to_date(value: Optional[str]) -> Optional[date]:
 
 
 def lag_distribution(
-    conn: sqlite3.Connection, cna_from_year: int = 2024
+    conn: sqlite3.Connection, from_year: int = 0
 ) -> dict:
     """Fix-release -> publication lag stats, in days.
 
@@ -52,7 +53,7 @@ def lag_distribution(
            JOIN releases rel ON rel.version = f.fixed_version
            WHERE c.state='published' AND c.id_year >= ? AND c.published_at IS NOT NULL
            GROUP BY c.cve_id""",
-        (cna_from_year,),
+        (from_year,),
     ).fetchall()
 
     lags: list[int] = []
@@ -99,17 +100,11 @@ def lag_distribution(
 # --------------------------------------------------------- severity curves
 
 
-def _active_series_map(conn: sqlite3.Connection) -> dict[str, dict]:
-    from .releases import active_series
-
-    return active_series(conn)
-
-
 @dataclass
 class SeverityCurve:
     """Per-series release events carrying per-severity fix counts.
 
-    One event per release that fixed at least one CNA-era CVE, plus the
+    One event per release that fixed at least one in-era CVE, plus the
     series' latest release as a flat terminator.
     ``events`` entries are ``(released_on, version, {severity: n})``
     in release order, holding only non-zero buckets; the dashboard folds
@@ -126,7 +121,7 @@ class SeverityCurve:
 
 
 def severity_curves(
-    conn: sqlite3.Connection, cna_from_year: int = 2024
+    conn: sqlite3.Connection, project, from_year: Optional[int] = None
 ) -> dict[str, SeverityCurve]:
     """Release-ordered fix events with per-severity deltas, active series only.
 
@@ -137,9 +132,11 @@ def severity_curves(
     list, even when it carried no era fixes (an empty-delta event) so the
     curve reaches the present.
     """
-    from .versions import KernelVersion
+    if from_year is None:
+        from_year = project.era_from_year
+    version_key = project.version_key
 
-    active = _active_series_map(conn)
+    active = project.active_series(conn)
     curves: dict[str, SeverityCurve] = {}
     for series, info in active.items():
         rows = conn.execute(
@@ -153,7 +150,7 @@ def severity_curves(
                WHERE rel.series = ? AND rel.released_at IS NOT NULL
                GROUP BY rel.version, rel.released_at, sev
                ORDER BY rel.released_at""",
-            (cna_from_year, series),
+            (from_year, series),
         ).fetchall()
         dates: dict[str, date] = {}
         deltas: dict[str, dict[str, int]] = {}
@@ -169,7 +166,7 @@ def severity_curves(
             (dates[v], v, deltas[v]) for v in dates if v in deltas
         ]
         events.sort(
-            key=lambda e: (e[0].toordinal(), KernelVersion.parse(e[1]).components)
+            key=lambda e: (e[0].toordinal(), version_key(e[1]))
         )
         latest, latest_date = info["latest"], _to_date(info["latest_date"])
         if events and events[-1][1] == latest:

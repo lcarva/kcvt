@@ -6,7 +6,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from kcvt.versions import KernelVersion, series_of
+from kcvt.projects.kernel.versions import KernelVersion, series_of
 
 V = KernelVersion.parse
 

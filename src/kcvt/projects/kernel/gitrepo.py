@@ -55,20 +55,20 @@ class FileEvent:
     date: str  # ISO 8601 committer date
 
 
-def vulns_dir(data_dir: str) -> str:
-    return os.path.join(data_dir, "vulns")
+def vulns_dir(project_dir: str) -> str:
+    return os.path.join(project_dir, "vulns")
 
 
 def is_cloned(path: str) -> bool:
     return os.path.isdir(path) and _git(path, "rev-parse", "--git-dir", check=False).returncode == 0
 
 
-def clone(data_dir: str, quiet: bool = False) -> str:
-    """Clone vulns.git (full history) into <data_dir>/vulns."""
-    path = vulns_dir(data_dir)
+def clone(project_dir: str, quiet: bool = False) -> str:
+    """Clone vulns.git (full history) into <project_dir>/vulns."""
+    path = vulns_dir(project_dir)
     if is_cloned(path):
         return path
-    os.makedirs(data_dir, exist_ok=True)
+    os.makedirs(project_dir, exist_ok=True)
     last_err: Optional[subprocess.CalledProcessError] = None
     for url in repo_urls():
         try:

@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
 from typing import Optional
+
+from ...core.model import CveRecord, FixRange, id_year
 
 PUBLISHED_SUBDIR = os.path.join("cve", "published")
 REJECTED_SUBDIR = os.path.join("cve", "rejected")
@@ -29,34 +30,6 @@ REJECTED_SUBDIR = os.path.join("cve", "rejected")
 
 class ParseWarning(Exception):
     """Non-fatal parse problem; the caller may collect these."""
-
-
-@dataclass
-class DyadRange:
-    introduced_version: str
-    introduced_commit: str
-    fixed_version: str
-    fixed_commit: str
-
-
-@dataclass
-class CveRecord:
-    cve_id: str
-    state: str  # "published" | "rejected" (current location in the tree)
-    id_year: int
-    title: str = ""
-    description: str = ""
-    cvss_vector: Optional[str] = None
-    cvss_score: Optional[float] = None
-    cvss_severity: Optional[str] = None
-    program_files: list[str] = field(default_factory=list)
-    fix_commits: list[str] = field(default_factory=list)
-    ranges: list[DyadRange] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-
-
-def id_year(cve_id: str) -> int:
-    return int(cve_id.split("-")[1])
 
 
 def _record_dir(vulns_root: str, cve_id: str) -> Optional[tuple[str, str]]:
@@ -71,8 +44,8 @@ def _record_dir(vulns_root: str, cve_id: str) -> Optional[tuple[str, str]]:
     return None
 
 
-def parse_dyad(text: str, cve_id: str) -> tuple[list[DyadRange], list[str]]:
-    ranges: list[DyadRange] = []
+def parse_dyad(text: str, cve_id: str) -> tuple[list[FixRange], list[str]]:
+    ranges: list[FixRange] = []
     warnings: list[str] = []
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
@@ -83,7 +56,7 @@ def parse_dyad(text: str, cve_id: str) -> tuple[list[DyadRange], list[str]]:
             warnings.append(f"{cve_id}.dyad:{lineno}: bad line {line!r}")
             continue
         ranges.append(
-            DyadRange(
+            FixRange(
                 introduced_version=parts[0].strip(),
                 introduced_commit=parts[1].strip(),
                 fixed_version=parts[2].strip(),

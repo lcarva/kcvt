@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kcvt"
-version = "0.1.0"
-description = "Linux kernel CVE tracker: per-series CVE fix trends and a self-contained HTML dashboard from the kernel.org CNA vulns.git repository"
+version = "0.2.0"
+description = "Multi-project CVE dashboards: per-series CVE fix trends from the kernel.org CNA vulns.git, the official Kubernetes CVE feed, and curl's vulnerability database"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

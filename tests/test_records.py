@@ -12,7 +12,12 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from kcvt.records import parse_record, iter_cve_ids, parse_dyad, parse_cvss_file
+from kcvt.projects.kernel.records import (
+    parse_record,
+    iter_cve_ids,
+    parse_dyad,
+    parse_cvss_file,
+)
 
 
 def _make_tree(root):

@@ -13,8 +13,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from kcvt import db, trends
-from kcvt.records import CveRecord, DyadRange
+from kcvt.core import db, trends
+from kcvt.core.model import CveRecord, FixRange
+from kcvt.projects import KERNEL
 
 
 def _rec(cve_id, fixed_versions, severity=None, state="published"):
@@ -25,7 +26,7 @@ def _rec(cve_id, fixed_versions, severity=None, state="published"):
         id_year=year,
         title=cve_id + " title",
         ranges=[
-            DyadRange("2.6.27", "i" * 40, v, "f" * 40) for v in fixed_versions
+            FixRange("2.6.27", "i" * 40, v, "f" * 40) for v in fixed_versions
         ],
         cvss_severity=severity,
     )
@@ -71,7 +72,7 @@ def build_severity():
 def test_severity_curves_split_deltas_by_bucket():
     conn = build_severity()
     try:
-        curves = trends.severity_curves(conn)
+        curves = trends.severity_curves(conn, KERNEL)
     finally:
         conn.close()
     # active series only: 5.15 has no moniker, so it gets no curve
@@ -90,7 +91,7 @@ def test_severity_curves_split_deltas_by_bucket():
 def test_severity_curves_gates_and_flat_terminator():
     conn = build_severity()
     try:
-        curves = trends.severity_curves(conn)
+        curves = trends.severity_curves(conn, KERNEL)
     finally:
         conn.close()
     c = curves["6.6"]

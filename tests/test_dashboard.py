@@ -1,15 +1,17 @@
 """Combined all-series severity chart builders over synthetic curves - no database.
 
-The dashboard overlays every active series on a shared calendar axis in two
+The dashboards overlay every active series on a shared calendar axis in two
 charts, each drawn once per severity bucket and toggled client-side: the
 cumulative CVEs-fixed trend and its per-release mirror, where every release
-plots its own additional fix count.  These tests pin the builder contracts:
-every point hovers its calendar detail (date, release, per-bucket jump - and
-the running total on the cumulative chart), variants only count their own
-bucket, the biggest jumps across all series get printed labels on both
-charts while the rest stay hover-only, a coordinated release day yields one
-label instead of one per series, pre-CNA-era backfill noise stays off the
-axis, and the provisional publish-lag window is shaded.
+plots its own additional fix count.  These tests pin the builder contracts
+against the kernel project adapter: every point hovers its calendar detail
+(date, release, per-bucket jump - and the running total on the cumulative
+chart), variants only count their own bucket, the biggest jumps across all
+series get printed labels on both charts while the rest stay hover-only, a
+coordinated release day yields one label instead of one per series,
+pre-CNA-era backfill noise stays off the axis, and the provisional
+publish-lag window is shaded.  A second end-to-end test renders the curl
+adapter over synthetic data to pin the parameterization itself.
 
 One end-to-end test renders the whole page against an in-memory database.
 """
@@ -22,9 +24,8 @@ from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from kcvt import db
-from kcvt.dashboard import (
-    SEVERITIES,
+from kcvt.core import db
+from kcvt.core.dashboard import (
     _chart_panels,
     _combined_chart,
     _headline,
@@ -34,8 +35,11 @@ from kcvt.dashboard import (
     _series_entries,
     _severity_buttons,
 )
-from kcvt.records import CveRecord, DyadRange
-from kcvt.trends import SeverityCurve
+from kcvt.core.model import CveRecord, FixRange
+from kcvt.core.trends import SeverityCurve
+from kcvt.projects import CURL, KERNEL
+
+SEVERITIES = KERNEL.severities
 
 
 def _curve(series, rows, latest=None):
@@ -65,13 +69,13 @@ ACTIVE = {"7.3": {"latest": "7.3.11"}}
 
 def _chart_svg(active, curves, sev):
     """The combined chart SVG for one severity variant, as the panels build it."""
-    series, _skipped = _series_entries(active, curves, ERA)
+    series, _skipped = _series_entries(KERNEL, active, curves, ERA)
     return _combined_chart(sev, series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
 
 
 def _delta_svg(active, curves, sev):
     """The per-release chart SVG for one severity variant."""
-    series, _skipped = _series_entries(active, curves, ERA)
+    series, _skipped = _series_entries(KERNEL, active, curves, ERA)
     return _per_release_chart(sev, series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
 
 
@@ -137,7 +141,7 @@ def test_coordinated_release_day_gets_one_label():
         (date(2025, 6, 1), "6.6.70", {"HIGH": 80}),
     ])
     active = {"6.12": {"latest": "6.12.20"}, "6.6": {"latest": "6.6.70"}}
-    series, _skipped = _series_entries(active, {"6.12": a, "6.6": b}, ERA)
+    series, _skipped = _series_entries(KERNEL, active, {"6.12": a, "6.6": b}, ERA)
     svg = _combined_chart("ALL", series, _notable_events(series), TRUSTED_BEFORE, AS_OF)
     assert ">6.6.70</text>" in svg   # the bigger same-day jump
     assert ">6.12.10</text>" in svg  # the isolated earlier one
@@ -212,7 +216,7 @@ def test_notable_events_spread_jumps_apart():
         (date(2025, 6, 1), "6.12.5", {}),
     ])
     series, _skipped = _series_entries(
-        {"6.12": {"latest": "6.12.5"}}, {"6.12": c}, ERA
+        KERNEL, {"6.12": {"latest": "6.12.5"}}, {"6.12": c}, ERA
     )
     assert _notable_events(series) == [(0, 0), (0, 1), (0, 3)]
     # a series whose only in-era event is a fix-less release labels nothing
@@ -221,15 +225,15 @@ def test_notable_events_spread_jumps_apart():
         (date(2025, 6, 1), "6.12.5", {}),            # flat latest
     ])
     series, _skipped = _series_entries(
-        {"6.12": {"latest": "6.12.5"}}, {"6.12": flat}, ERA
+        KERNEL, {"6.12": {"latest": "6.12.5"}}, {"6.12": flat}, ERA
     )
     assert _notable_events(series) == []
 
 
 def test_panels_wrap_all_variants_with_toggle_classes():
-    series, skipped = _series_entries(ACTIVE, {"7.3": CURVE}, ERA)
+    series, skipped = _series_entries(KERNEL, ACTIVE, {"7.3": CURVE}, ERA)
     panels = _chart_panels(
-        series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
+        KERNEL, series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
     )
     # one panel per chart, each holding every severity variant
     assert panels.count('<div class="panel">') == 2
@@ -247,10 +251,12 @@ def test_panels_wrap_all_variants_with_toggle_classes():
 def test_panels_list_series_that_stay_off_the_chart():
     empty = SeverityCurve(series="7.4", latest_release="7.4", events=[])
     active = {"7.3": {"latest": "7.3.11"}, "7.4": {"latest": "7.4"}}
-    series, skipped = _series_entries(active, {"7.3": CURVE, "7.4": empty}, ERA)
+    series, skipped = _series_entries(
+        KERNEL, active, {"7.3": CURVE, "7.4": empty}, ERA
+    )
     assert [s.name for s in series] == ["7.3"]
     panels = _chart_panels(
-        series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
+        KERNEL, series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
     )
     assert panels.count("<svg") == 2 * len(SEVERITIES)
     # one shared note explains the missing series for both charts
@@ -265,15 +271,17 @@ def test_panels_list_series_that_stay_off_the_chart():
         (date(2016, 6, 16), "5.15.1", {"HIGH": 1}),
     ])
     series, skipped = _series_entries(
-        {"5.15": {"latest": "5.15.1"}}, {"5.15": pre_era}, ERA
+        KERNEL, {"5.15": {"latest": "5.15.1"}}, {"5.15": pre_era}, ERA
     )
     assert series == []
     assert skipped == ["5.15 — all of its CNA-era fixes predate 2024-01-01"]
 
     # every series off the charts leaves one bare explanatory panel
-    series, skipped = _series_entries({"7.4": {"latest": "7.4"}}, {"7.4": empty}, ERA)
+    series, skipped = _series_entries(
+        KERNEL, {"7.4": {"latest": "7.4"}}, {"7.4": empty}, ERA
+    )
     panels = _chart_panels(
-        series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
+        KERNEL, series, _notable_events(series), skipped, TRUSTED_BEFORE, AS_OF
     )
     assert "<svg" not in panels
     assert "No CNA-era CVE fixes recorded" in panels
@@ -295,9 +303,9 @@ def test_chart_markup_is_escaped():
         (date(2025, 5, 4), "<b>6.9.1</b>", {"HIGH": 5}),
     ])
     active = {"<b>6.9</b>": {"latest": "<b>6.9.2</b>"}}
-    series, _skipped = _series_entries(active, {"<b>6.9</b>": evil}, ERA)
+    series, _skipped = _series_entries(KERNEL, active, {"<b>6.9</b>": evil}, ERA)
     panels = _chart_panels(
-        series, _notable_events(series), [], TRUSTED_BEFORE, AS_OF
+        KERNEL, series, _notable_events(series), [], TRUSTED_BEFORE, AS_OF
     )
     assert "<b>6.9</b>" not in panels
     assert "&lt;b&gt;6.9&lt;/b&gt;" in panels  # the legend entry
@@ -306,13 +314,13 @@ def test_chart_markup_is_escaped():
 
 
 def test_severity_buttons_toggle_one_variant_at_a_time():
-    buttons = _severity_buttons()
-    assert buttons.count('class="sevbtn') == len(SEVERITIES)
+    buttons = _severity_buttons(KERNEL.severities)
+    assert buttons.count('class="sevbtn') == len(KERNEL.severities)
     assert (
         'class="sevbtn active" onclick="sev(\'sev-ALL\', this)">All</button>'
         in buttons
     )
-    for sev in SEVERITIES[1:]:
+    for sev in KERNEL.severities[1:]:
         assert f"onclick=\"sev('sev-{sev}', this)\"" in buttons
     assert buttons.count("active") == 1  # only All is active by default
 
@@ -330,36 +338,36 @@ def test_headline_counts_and_cna_era_gate():
         CveRecord(
             cve_id="CVE-2024-000001", state="published", id_year=2024,
             title="t", cvss_score=9.0, cvss_severity="CRITICAL",
-            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.113", "f" * 40)],
+            ranges=[FixRange("2.6.27", "i" * 40, "6.12.113", "f" * 40)],
         ),
         CveRecord(
             cve_id="CVE-2024-000002", state="published", id_year=2024,
             title="t",
-            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.50", "f" * 40)],
+            ranges=[FixRange("2.6.27", "i" * 40, "6.12.50", "f" * 40)],
         ),
         CveRecord(
             cve_id="CVE-2025-000003", state="published", id_year=2025,
             title="t",
-            ranges=[DyadRange("6.1.50", "i" * 40, "6.1.90", "f" * 40)],
+            ranges=[FixRange("6.1.50", "i" * 40, "6.1.90", "f" * 40)],
         ),
         CveRecord(
             cve_id="CVE-2026-000004", state="published", id_year=2026,
             title="t",
-            ranges=[DyadRange("7.2.6", "i" * 40, "0", "f" * 40)],
+            ranges=[FixRange("7.2.6", "i" * 40, "0", "f" * 40)],
         ),
         CveRecord(
             cve_id="CVE-2022-000005", state="published", id_year=2022,
             title="t",
-            ranges=[DyadRange("3.2", "i" * 40, "5.10.1", "f" * 40)],
+            ranges=[FixRange("3.2", "i" * 40, "5.10.1", "f" * 40)],
         ),
         CveRecord(
             cve_id="CVE-2024-000006", state="rejected", id_year=2024,
             title="t",
-            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.113", "f" * 40)],
+            ranges=[FixRange("2.6.27", "i" * 40, "6.12.113", "f" * 40)],
         ),
     ]
     assert db.load_records(conn, records)["loaded"] == len(records)
-    head = _headline(conn)
+    head = _headline(conn, 2024)
     assert head["published_total"] == 4
     assert head["scored_total"] == 1
     sev = {r["severity"]: r["n"] for r in head["by_severity"]}
@@ -377,7 +385,7 @@ def test_render_overlays_every_active_series_in_two_panels():
             state="published",
             id_year=2024,
             title="t",
-            ranges=[DyadRange("2.6.27", "i" * 40, "6.12.5", "f" * 40)],
+            ranges=[FixRange("2.6.27", "i" * 40, "6.12.5", "f" * 40)],
             cvss_severity="CRITICAL",
         ),
     ]
@@ -393,7 +401,7 @@ def test_render_overlays_every_active_series_in_two_panels():
     fd, out = tempfile.mkstemp(suffix=".html")
     os.close(fd)
     try:
-        _render(conn, ".", out, 2024, False)
+        _render(conn, KERNEL, out, False)
         with open(out, encoding="utf-8") as fh:
             page = fh.read()
     finally:
@@ -402,14 +410,17 @@ def test_render_overlays_every_active_series_in_two_panels():
     assert page.startswith("<!DOCTYPE html>")
     # one panel per chart, all severity variants of each inside
     assert page.count('<div class="panel">') == 2
-    assert page.count('<div class="sevview') == 2 * len(SEVERITIES)
+    assert page.count('<div class="sevview') == 2 * len(KERNEL.severities)
     assert "sev('sev-CRITICAL', this)" in page
     # the cumulative hover carries the running total; the per-release one
     # stops at the release's own jump
     assert "2024-05-01 · 6.12.5 · +1 → 1 cumulative" in page
     assert "<title>2024-05-01 · 6.12.5 · +1</title>" in page
     # the one active series names itself in the legend of both charts
-    assert page.count('fill="#374151">6.12</text>') == 2 * len(SEVERITIES)
+    assert page.count('fill="#374151">6.12</text>') == 2 * len(KERNEL.severities)
+    # the kernel project's own wording shows up, not another project's
+    assert "Linux kernel CVEs per release" in page
+    assert "CVSS base severity" in page
 
 
 def test_render_orders_series_highest_first():
@@ -431,7 +442,7 @@ def test_render_orders_series_highest_first():
             state="published",
             id_year=2024,
             title="t",
-            ranges=[DyadRange("2.6.27", "i" * 40, version, "f" * 40)],
+            ranges=[FixRange("2.6.27", "i" * 40, version, "f" * 40)],
             cvss_severity="HIGH",
         )
         for i, (version, _s, _d, _m) in enumerate(active, start=1)
@@ -444,7 +455,7 @@ def test_render_orders_series_highest_first():
     fd, out = tempfile.mkstemp(suffix=".html")
     os.close(fd)
     try:
-        _render(conn, ".", out, 2024, False)
+        _render(conn, KERNEL, out, False)
         with open(out, encoding="utf-8") as fh:
             page = fh.read()
     finally:
@@ -463,7 +474,61 @@ def test_render_orders_series_highest_first():
     # series per severity variant per chart across the page
     for _v, series, _d, _m in active:
         assert f"· {series}." in first_svg
-    assert page.count("<polyline") == len(active) * len(SEVERITIES) * 2
+    assert page.count("<polyline") == len(active) * len(KERNEL.severities) * 2
+
+
+def test_render_curl_project_is_parameterized():
+    # The same renderer serves curl: its own heading, its window-based
+    # active-series rule (no kernel.org EOL flags), and its severity note.
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(db.SCHEMA)
+    records = [
+        CveRecord(
+            cve_id="CVE-2024-0001", state="published", id_year=2024,
+            title="t", cvss_severity="HIGH",
+            ranges=[FixRange("8.12.0", "", "8.14.4", ""),
+                    FixRange("8.15.0", "", "8.16.3", "")],
+        ),
+        CveRecord(
+            cve_id="CVE-2024-0002", state="published", id_year=2024,
+            title="t", cvss_severity="LOW",
+            ranges=[FixRange("8.15.0", "", "8.16.3", "")],
+        ),
+        # pre-2015 fix: counted, but no calendar point (no release date)
+        CveRecord(
+            cve_id="CVE-2005-0003", state="published", id_year=2005,
+            title="t", cvss_severity="MEDIUM",
+            ranges=[FixRange("7.10.8", "", "7.15.0", "")],
+        ),
+    ]
+    assert db.load_records(conn, records)["loaded"] == len(records)
+    conn.executemany(
+        "INSERT INTO releases(version, series, released_at, moniker, eol) VALUES(?,?,?,?,0)",
+        [
+            ("8.14.4", "8.14", "2025-05-01", None),
+            ("8.16.3", "8.16", "2025-05-02", None),
+        ],
+    )
+    fd, out = tempfile.mkstemp(suffix=".html")
+    os.close(fd)
+    try:
+        _render(conn, CURL, out, False)
+        with open(out, encoding="utf-8") as fh:
+            page = fh.read()
+    finally:
+        os.unlink(out)
+        conn.close()
+    assert "curl CVEs per release" in page
+    assert "Linux kernel" not in page
+    assert "severity rating" in page  # the curl severity note (HTML-escaped)
+    assert "UNSCORED = published without a rating" in page
+    # both series appear in the legend; the 2005 fix hovers its release,
+    # and the pre-calendar fix counts in the headline without a point
+    assert page.count('fill="#374151">8.14</text>') == 2 * len(CURL.severities)
+    assert "2025-05-01 · 8.14.4 · +1 → 1 cumulative" in page
+    assert "2025-05-02 · 8.16.3 · +2 → 2 cumulative" in page
+    assert "7.15.0" not in page  # no release date -> no calendar point
 
 
 if __name__ == "__main__":

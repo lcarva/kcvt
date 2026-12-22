@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import urllib.request
 from datetime import datetime
 from typing import Optional
@@ -39,7 +40,7 @@ _CHAGELOG_RE = re.compile(
 
 
 def _fetch(url: str, timeout: int = 60) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "kcvt/0.1 (+kernel cve tracker)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "kcvt/0.2 (+kernel cve tracker)"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
@@ -96,6 +97,16 @@ def majors_needed(fixed_versions: set[str], current_releases: list[dict]) -> set
         except ValueError:
             pass
     return majors
+
+
+def fixed_versions(conn: sqlite3.Connection) -> set[str]:
+    """All non-unknown fixed versions referenced by the fix ranges."""
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT fixed_version FROM cve_fixes WHERE fixed_version != '0'"
+        )
+    }
 
 
 def refresh_calendar(
@@ -163,7 +174,7 @@ def refresh_calendar(
     return stats
 
 
-def active_series(conn) -> dict[str, dict]:
+def active_series(conn) -> dict:
     """Map of active series -> info, derived from the releases table.
 
     A series is active when its newest release carries a moniker and eol=0
@@ -175,9 +186,9 @@ def active_series(conn) -> dict[str, dict]:
     for series, version, released_at, moniker, eol in rows:
         cur = latest.get(series)
         if cur is None or _version_key(version) > _version_key(cur[1]):
-            latest[series] = (version, released_at, moniker, eol)
+            latest[series] = (series, version, released_at, moniker, eol)
     out = {}
-    for series, (version, released_at, moniker, eol) in latest.items():
+    for series, (_s, version, released_at, moniker, eol) in latest.items():
         if not eol:
             out[series] = {
                 "latest": version,

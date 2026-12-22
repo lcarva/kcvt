@@ -1,9 +1,9 @@
 """Tiny SVG chart builders (zero-dependency dashboard rendering).
 
-Hand-rolled primitives good enough for the dashboard's charts: consistent
+Hand-rolled primitives good enough for the dashboards: consistent
 framing, nice-ish ticks, legends, hover titles on points, printed labels on
 notable points, and calendar-span shading for the provisional window.
-No interactivity beyond native SVG ``<title>`` hovers - the dashboard's
+No interactivity beyond native SVG ``<title>`` hovers - the dashboards'
 severity filter toggles pre-rendered variants with a few lines of JS.
 
 Charts can also use a calendar x axis: pass ``x_is_date=True`` and feed x
@@ -164,7 +164,7 @@ class Chart:
 
         ``title_texts`` (one string per point, parallel to ``points``)
         overrides the default ``x: y`` hover text - used for calendar dates,
-        release names and per-release deltas on the dashboard's charts.  Hover
+        release names and per-release deltas on the dashboards' charts.  Hover
         points render for lines up to 400 points long, comfortably above the
         ~140 releases a busy series ships in the CNA era.
         """
