@@ -478,8 +478,10 @@ def test_render_orders_series_highest_first():
 
 
 def test_render_curl_project_is_parameterized():
-    # The same renderer serves curl: its own heading, its window-based
-    # active-series rule (no kernel.org EOL flags), and its severity note.
+    # The same renderer serves curl - and curl is a single linear release
+    # stream, so everything maps to one series and the charts draw one
+    # curve over the stream: its own heading, its window-based
+    # active-series rule, its chart title, and its severity note.
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript(db.SCHEMA)
@@ -495,19 +497,21 @@ def test_render_curl_project_is_parameterized():
             title="t", cvss_severity="LOW",
             ranges=[FixRange("8.15.0", "", "8.16.3", "")],
         ),
-        # pre-2015 fix: counted, but no calendar point (no release date)
+        # a version with no release row (commercial branch backport):
+        # counted in the ranges, never a calendar point
         CveRecord(
-            cve_id="CVE-2005-0003", state="published", id_year=2005,
+            cve_id="CVE-2024-0003", state="published", id_year=2024,
             title="t", cvss_severity="MEDIUM",
-            ranges=[FixRange("7.10.8", "", "7.15.0", "")],
+            ranges=[FixRange("8.12.0", "", "8.14.4", "")],
         ),
     ]
     assert db.load_records(conn, records)["loaded"] == len(records)
+    stream = CURL.series_of("8.14.4")
     conn.executemany(
         "INSERT INTO releases(version, series, released_at, moniker, eol) VALUES(?,?,?,?,0)",
         [
-            ("8.14.4", "8.14", "2025-05-01", None),
-            ("8.16.3", "8.16", "2025-05-02", None),
+            ("8.14.4", stream, "2025-05-01", None),
+            ("8.16.3", stream, "2025-05-02", None),
         ],
     )
     fd, out = tempfile.mkstemp(suffix=".html")
@@ -521,14 +525,18 @@ def test_render_curl_project_is_parameterized():
         conn.close()
     assert "curl CVEs per release" in page
     assert "Linux kernel" not in page
+    assert "curl release stream" in page  # the stream chart title
     assert "severity rating" in page  # the curl severity note (HTML-escaped)
     assert "UNSCORED = published without a rating" in page
-    # both series appear in the legend; the 2005 fix hovers its release,
-    # and the pre-calendar fix counts in the headline without a point
-    assert page.count('fill="#374151">8.14</text>') == 2 * len(CURL.severities)
-    assert "2025-05-01 · 8.14.4 · +1 → 1 cumulative" in page
-    assert "2025-05-02 · 8.16.3 · +2 → 2 cumulative" in page
-    assert "7.15.0" not in page  # no release date -> no calendar point
+    # ONE curve over the stream: the legend names the single series, and
+    # the releases climb one cumulative line in calendar order.  A CVE
+    # counts at every release that carries its fix - the same semantics
+    # the kernel already applies to its 25 multi-release-per-series CVEs.
+    assert page.count(f'fill="#374151">{stream}</text>') == 2 * len(CURL.severities)
+    assert "2025-05-01 · 8.14.4 · +2 → 2 cumulative" in page
+    assert "2025-05-02 · 8.16.3 · +2 → 4 cumulative" in page
+    assert 'fill="#374151">8.14</text>' not in page  # no per-minor series
+    assert 'fill="#374151">8.16</text>' not in page
 
 
 if __name__ == "__main__":

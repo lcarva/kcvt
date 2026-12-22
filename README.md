@@ -30,7 +30,7 @@ SVG charts.
 | Release calendar | kernel.org `releases.json` + `cdn.kernel.org` listings | GitHub Releases API (`kubernetes/kubernetes`) | curl.se's official release table |
 | Publication dates | mined from git history (records carry none) | `date_published` per feed item | `published` per record |
 | Era charted | CNA era (CVE id-year ≥ 2024) | whole feed history (2017 →) | whole database (CVE-2000-0973 →) |
-| Active series | kernel.org's supported set (moniker + not EOL) | release lines with a release in the last 12 months | release lines with a release in the last 6 months |
+| Series model | parallel branches (6.12, 6.6, ...), kernel.org's supported set active | parallel release lines (1.32–1.38), 12-month activity window | **one linear release stream** — a single curve |
 | Scope | the kernel itself | core `kubernetes/kubernetes` only | curl/libcurl |
 
 The kernel is the strictest about its era: pre-2024 coverage was
@@ -86,18 +86,29 @@ providers, CSI drivers, language clients), which live in different
 version spaces and are skipped wholesale — an ingress-nginx `v1.2.1`
 must never be mistaken for Kubernetes 1.2.1 (2018).
 
+**Series shape follows the project.** The kernel and Kubernetes maintain
+parallel branches (6.12 alongside 6.6; 1.32 alongside 1.38), so their
+dashboards overlay one curve per active series. curl maintains **one
+linear release stream** — each minor ships, occasionally gets a quick
+`.1` follow-up within days, and is superseded (zero interleaved releases
+in the 8.x era; the longest a series ever lived was 429 days, in 2008;
+its security backports to older trains are commercial-only). So the curl
+dashboard collapses every release into a single stream curve: 89
+fix-carrying releases as points, 2000 → today.
+
 ## The dashboards
 
-* **Combined charts**: cumulative CVEs fixed over calendar time, every
-  active series overlaid on one shared calendar axis (one color per
-  series), so a calendar event that lands across the fleet — a
-  coordinated fix batch shipping in several series' releases on the same
-  day — shows up as simultaneous steps in the curves. Below it, a second
-  chart replots the same releases as their own additional fix counts, so
-  one release carrying an outsized fix batch stands apart from the long
-  climb. Every point is a point release and hovers its date, version and
-  jump; the biggest single-release jumps across all series are printed
-  right on both charts, one label per event.
+* **Combined charts**: cumulative CVEs fixed over calendar time. The
+  kernel and Kubernetes overlay every active series on one shared
+  calendar axis (one color per series), so a calendar event that lands
+  across the fleet — a coordinated fix batch shipping in several series'
+  releases on the same day — shows up as simultaneous steps in the
+  curves; curl draws its single release-stream curve instead. Below it,
+  a second chart replots the same releases as their own additional fix
+  counts, so one release carrying an outsized fix batch stands apart
+  from the long climb. Every point is a point release and hovers its
+  date, version and jump; the biggest single-release jumps across all
+  series are printed right on both charts, one label per event.
 * **Severity filter** (All / Critical / High / Medium / Low / Unscored)
   swaps both charts to that bucket's pre-rendered variants of the same
   overlay. Severity means CVSS base severity for the kernel and
@@ -208,7 +219,13 @@ ordering, era policy, presentation strings) and registering it in
   99 Medium / 116 Low); every fixed version joins a dated public release
   except the 9 documented branch backports (8.14.2–8.14.4, 8.16.1–8.16.3,
   8.20.1–8.20.3); the calendar covers all 278 public releases (0.1, Nov
-  1996 → 8.24.0, Dec 2026) parsed from curl.se's release table.
+  1996 → 8.24.0, Dec 2026) parsed from curl.se's release table. The
+  single-stream model is verified against that table: 66% of series ever
+  had exactly one release, none lived longer than 429 days, no 8.x-era
+  release interleaves with a newer series, and no series ever carried
+  more than 3 fix-carrying releases — versus the kernel's 6.12 with 124
+  releases (115 fix-carrying) and Kubernetes' six parallel lines with
+  5–14 releases each.
 * Kubernetes: all 102 feed items classified (60 core kept / 42
   sub-project skipped / 16 core without a parseable GA fix — each of
   those says "no fix" or predates the Fixed Versions convention); every

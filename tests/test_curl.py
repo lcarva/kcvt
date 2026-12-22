@@ -159,6 +159,17 @@ def test_release_table_parsing():
     }
 
 
+def test_single_release_stream():
+    # curl maintains one linear release stream: every version belongs to
+    # the same series, so the dashboard draws one curve over the stream
+    # instead of one curve per (short-lived) minor
+    from kcvt.projects import CURL
+
+    assert releases.STREAM == "curl"
+    assert CURL.series_of("8.24.0") == CURL.series_of("7.88.1") == releases.STREAM
+    assert CURL.series_of("0.1") == releases.STREAM
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

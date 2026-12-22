@@ -20,8 +20,8 @@ runner (``core.update``) and the dashboard/trends layers only ever see it:
 Plus the presentation attributes the dashboard needs: ``label``,
 ``heading``, ``page_title``, ``source_label``, ``severities`` (the
 severity-filter buckets), ``era_from_year`` / ``era_start`` /
-``era_adjective`` (what counts as in-era), ``severity_note(head)``, and
-``footer``.
+``era_adjective`` (what counts as in-era), ``chart_subject`` (the prefix of
+each chart title), ``severity_note(head)``, and ``footer``.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ class Project:
     page_title: str = "CVE dashboard"
     heading: str = "CVEs per release"
     source_label: str = ""
+    chart_subject: str = "All active series"
     era_from_year: int = 0
     era_start: date = date.min
     era_adjective: str = ""  # e.g. "CNA-era "; "" when all history is in

@@ -2,18 +2,19 @@
 
 curl has been a CNA since January 2024, but its own vulnerability database
 (curl.se/docs/vuln.json) is complete, dated and machine-readable back to
-CVE-2000-0973, so the dashboard charts *all* of it - no era filter.  The
-fix model matches the kernel's dyads one-for-one: one CVE carries several
-introduced/fixed SEMVER pairs, one per maintained branch - a fix lands in
-the newest public release (8.24.0) and, as branch backports, in versions
-like 8.14.4 that have no public release row at all.  A series is a minor
-train; a release is a public point of it.
+CVE-2000-0973, so the dashboard charts *all* of it - no era filter.
 
-Release dates come from curl.se's official release table, which covers the
-project's entire history (0.1, Nov 1996 -> 8.24.0, Dec 2026), so charts
-span all of curl's published CVEs.  Active series are derived from the
-release dates themselves (a release within six months of the newest one
-on record) because curl publishes no EOL flags.
+Unlike the kernel and Kubernetes, curl maintains **one linear release
+stream**: each minor ships, occasionally gets a quick .1 follow-up within
+days, and is superseded - never a parallel branch (zero interleaved
+releases in the 8.x era; the longest a series ever lived was 429 days, in
+2008; the security backports to older trains, 8.14.4-style, are
+commercial-only with no public release).  So every version maps to one
+series (``STREAM``) and the dashboard draws a single curve over the
+stream: 89 fix-carrying releases as points, spanning 2000 -> today.
+
+Release dates come from curl.se's official release table, which covers
+the project's entire history (0.1, Nov 1996 -> 8.24.0, Dec 2026).
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ from datetime import date
 
 from ...core import db
 from ...core.project import Project
-from ...core.semver import SemVersion, series_of
+from ...core.semver import SemVersion
 from . import feed, releases
+from .releases import STREAM
 
 
 class CurlProject(Project):
@@ -34,24 +36,30 @@ class CurlProject(Project):
     page_title = "curl CVE tracker"
     heading = "curl CVEs per release"
     source_label = "curl.se/docs/vuln.json"
+    chart_subject = "curl release stream"
     era_from_year = 0
     era_start = date(2000, 1, 1)
     era_adjective = ""
     severities = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNSCORED"]
     version_key = staticmethod(SemVersion.parse)
-    series_of = staticmethod(series_of)
-    active_within_days = 182  # ~6 months
+    # one linear stream: every version belongs to the single STREAM series,
+    # so the charts draw one curve whose points are the releases themselves
+    series_of = staticmethod(lambda _version: STREAM)
+    # inert for the single series (its latest release *is* the newest one on
+    # record, so the window always includes it); kept for the shared rule
+    active_within_days = 182
 
     footer = (
         "kcvt — curl CVE tracker. Data: curl.se/docs/vuln.json (curl's own"
         " OSV-format vulnerability database, CVE-ToU) and curl.se's official"
-        " release table. A CVE is &quot;fixed in&quot; every release its"
-        " SEMVER ranges name; some fixed versions are backports to"
-        " maintained branches without a public release (8.14.4-style), so"
-        " they count in the ranges but never gain a calendar point. Active"
-        " series = release lines with a release in the last six months."
-        " Charts cover all of curl's published CVEs, and the release"
-        " calendar covers the project's whole history (0.1, Nov 1996)."
+        " release table. curl maintains a single linear release stream —"
+        " each minor ships, sometimes gets a quick .1 follow-up, and is"
+        " superseded — so the curve is that stream, one point per release"
+        " that fixed CVEs, spanning the whole published history (release"
+        " dates exist for all 278 public releases back to 0.1, Nov 1996)."
+        " Some fixed versions in the database are commercial branch"
+        " backports without a public release (8.14.4-style); they count in"
+        " the ranges but never gain a calendar point."
     )
 
     # ------------------------------------------------------------------ data

@@ -89,11 +89,16 @@ def fetch_releases(
 
 
 def upsert_releases(conn: sqlite3.Connection, rows: list[tuple]) -> None:
-    """Upsert ``(version, series, released_at)`` rows; dates only."""
+    """Upsert ``(version, series, released_at)`` rows; dates and series.
+
+    The series column updates too, so a stored database self-heals if an
+    adapter's series rule ever changes.
+    """
     conn.executemany(
         "INSERT INTO releases(version, series, released_at, moniker, eol)"
         " VALUES(?,?,?,NULL,0)"
-        " ON CONFLICT(version) DO UPDATE SET released_at=excluded.released_at",
+        " ON CONFLICT(version) DO UPDATE SET"
+        "   released_at=excluded.released_at, series=excluded.series",
         rows,
     )
     conn.commit()

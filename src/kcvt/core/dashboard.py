@@ -290,11 +290,12 @@ def _chart_panels(project, series, notable, skipped, trusted_before: date, as_of
     skipped_note = (
         f'<p class="note">Not shown: {"; ".join(skipped)}.</p>' if skipped else ""
     )
+    subject = getattr(project, "chart_subject", "All active series")
     cumulative = _sev_views(
-        _combined_chart, series, notable, trusted_before, as_of, severities
+        _combined_chart, series, notable, trusted_before, as_of, severities, subject
     )
     per_release = _sev_views(
-        _per_release_chart, series, notable, trusted_before, as_of, severities
+        _per_release_chart, series, notable, trusted_before, as_of, severities, subject
     )
     return (
         f'<div class="panel">{cumulative}</div>'
@@ -302,17 +303,17 @@ def _chart_panels(project, series, notable, skipped, trusted_before: date, as_of
     )
 
 
-def _sev_views(build, series, notable, trusted_before: date, as_of: date, severities) -> str:
+def _sev_views(build, series, notable, trusted_before: date, as_of: date, severities, subject: str) -> str:
     """One sevview div per severity variant of one chart builder."""
     return "".join(
         f'<div class="sevview sev-{sev}{" show" if sev == "ALL" else ""}">'
-        + build(sev, series, notable, trusted_before, as_of)
+        + build(sev, series, notable, trusted_before, as_of, subject)
         + "</div>"
         for sev in severities
     )
 
 
-def _combined_chart(sev, series, notable, trusted_before: date, as_of: date) -> str:
+def _combined_chart(sev, series, notable, trusted_before: date, as_of: date, subject: str = "All active series") -> str:
     """One severity variant of the all-series overlay, as SVG."""
     all_points = [p for s in series for p in s.variants[sev][0]]
     chart = Chart(x_is_date=True, y_label="CVEs fixed (cumulative)")
@@ -331,11 +332,11 @@ def _combined_chart(sev, series, notable, trusted_before: date, as_of: date) -> 
         x, y = s.variants[sev][0][ei]
         chart.label_point(x, y, s.visible[ei][1], s.color, above=(k % 2 == 0))
     return chart.render(
-        f"All active series — CVEs fixed (cumulative) · {_sev_label(sev)}"
+        f"{subject} — CVEs fixed (cumulative) · {_sev_label(sev)}"
     )
 
 
-def _per_release_chart(sev, series, notable, trusted_before: date, as_of: date) -> str:
+def _per_release_chart(sev, series, notable, trusted_before: date, as_of: date, subject: str = "All active series") -> str:
     """One severity variant of the per-release overlay, as SVG.
 
     The cumulative chart's mirror - same axis, colors, hovers and printed
@@ -360,7 +361,7 @@ def _per_release_chart(sev, series, notable, trusted_before: date, as_of: date) 
         x, y = s.per_release[sev][0][ei]
         chart.label_point(x, y, s.visible[ei][1], s.color, above=(k % 2 == 0))
     return chart.render(
-        f"All active series — CVEs fixed per release · {_sev_label(sev)}"
+        f"{subject} — CVEs fixed per release · {_sev_label(sev)}"
     )
 
 
