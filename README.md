@@ -79,7 +79,14 @@ fix in the point release the CNA's dyads name (a port of the CNA's
 `version_utils.rs` version ordering, verified against its Rust test
 vectors). curl counts a fix in every release its SEMVER ranges name —
 including branch backports like 8.14.4 that have *no public release*
-(they stay recorded but never gain a calendar point). Kubernetes counts
+(they stay recorded but never gain a calendar point). curl.se's release
+table — the same page the calendar is parsed from — prints the
+complementary metric: its "Vulns" column counts the published
+vulnerabilities *affecting* each version, so its numbers intentionally
+differ from the dashboard's per-release fix jumps. The 19 advisories
+coordinated with 8.24.0 are the +19 jump on the dashboard but 0 in the
+table's Vulns for 8.24.0 (nothing published affects the newest release)
+and 19 for 8.23.0. Kubernetes counts
 a fix in each release the advisory's "Fixed Versions" section names; the
 feed also carries sub-project advisories (ingress-nginx, Cluster API
 providers, CSI drivers, language clients), which live in different
@@ -219,7 +226,15 @@ ordering, era policy, presentation strings) and registering it in
   99 Medium / 116 Low); every fixed version joins a dated public release
   except the 9 documented branch backports (8.14.2–8.14.4, 8.16.1–8.16.3,
   8.20.1–8.20.3); the calendar covers all 278 public releases (0.1, Nov
-  1996 → 8.24.0, Dec 2026) parsed from curl.se's release table. The
+  1996 → 8.24.0, Dec 2026) parsed from curl.se's release table.
+  Recomputing that table's per-release "Vulns" column (published
+  vulnerabilities affecting each version) from the stored ranges
+  reproduces curl.se's numbers on 276/278 releases; the two exceptions
+  (7.65.2, 7.65.3) are CVE-2019-5443, where the feed's SEMVER range
+  (fixed 7.66.0) disagrees with its explicit affected-version list and
+  `last_affected` (7.65.1 — the flaw was in curl's prebuilt Windows
+  binaries, repaired by the 7.65.1_2 re-upload; the website follows the
+  version list, the dashboard keys on the range). The
   single-stream model is verified against that table: 66% of series ever
   had exactly one release, none lived longer than 429 days, no 8.x-era
   release interleaves with a newer series, and no series ever carried

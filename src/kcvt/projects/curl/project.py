@@ -59,7 +59,15 @@ class CurlProject(Project):
         " dates exist for all 278 public releases back to 0.1, Nov 1996)."
         " Some fixed versions in the database are commercial branch"
         " backports without a public release (8.14.4-style); they count in"
-        " the ranges but never gain a calendar point."
+        " the ranges but never gain a calendar point. A point's jump"
+        " counts the advisories whose OSV 'fixed' version names that"
+        " release — the CVE batch it shipped. curl.se's release table"
+        " (this dashboard's calendar source) prints the complementary"
+        " metric: its Vulns column counts the published vulnerabilities"
+        " affecting each version, so the two differ row by row —"
+        " 8.24.0 reads +19 here but 0 there, because nothing published"
+        " affects the newest release; those 19 sit against 8.23.0. Both"
+        " views derive from the same vuln.json ranges."
     )
 
     # ------------------------------------------------------------------ data
